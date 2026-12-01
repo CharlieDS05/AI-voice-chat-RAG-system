@@ -22,3 +22,6 @@ models/
 evaluation/results/
 .env.*
 !.env.example
+
+# Static design preview (not shipped)
+preview_vercel_ui.html
