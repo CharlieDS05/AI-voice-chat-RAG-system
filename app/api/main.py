@@ -85,9 +85,9 @@ def ask(request: Request, body: AskRequest) -> AskResponse:
     answerability threshold — the LLM is not called in that case.
     """
     try:
-        synthetic = request.headers.get("x-client") == "smoke-test"
+        client = request.headers.get("x-client")
         state = get_rag().invoke(
-            {"question": body.question}, config=run_config("api", synthetic=synthetic)
+            {"question": body.question}, config=run_config("api", client=client)
         )
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=f"Service not ready: {exc}") from exc

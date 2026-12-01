@@ -1,10 +1,15 @@
-"""Gradio UI: upload PDFs, chat with them through the RAG graph.
+"""Gradio UI: chat with documents through the RAG graph.
+
+Two modes. Local: upload PDFs and switch engines. Demo (DEMO_MODE=true):
+a preloaded read-only corpus, a fixed engine, and no upload widget.
 
 Architecture note: this module owns the LONG-LIVED state a server
 needs, the compiled graph and the BM25 index. Both are rebuilt
 whenever a new document is indexed, because BM25 is in-memory
 statistics over the corpus and goes stale the moment Chroma grows.
 """
+
+from urllib.parse import urlparse
 
 import gradio as gr
 
@@ -14,6 +19,19 @@ from app.ingestion.loader import ingest_pdf
 from app.retrieval.bm25 import build_bm25_index
 from app.retrieval.vectorstore import index_chunks
 from app.tracing import run_config
+from app.ui.theme_vercel import (  # noqa: F401
+    CSS,
+    THEME,
+    data_notice_html,
+    flow_html,
+    footer_html,
+    hero_html,
+    local_setup_html,
+    monitoring_html,
+    nav_html,
+    steps_html,
+    workspace_head_html,
+)
 
 # Graceful voice degradation: if the user doesn't have the optional dependencies installed,
 # the voice panel will be hidden and the app will still work for text-only chat.
@@ -48,12 +66,14 @@ class RagApp:
             chunks = ingest_pdf(file_path)
             count = index_chunks(chunks)
             self.rebuild()
-            return f"✅ Indexed {count} chunks. Ready to chat."
+            return f"Indexed {count} chunks. Ready to chat."
         except (FileNotFoundError, ValueError) as exc:
-            return f"⚠️ {exc}"
+            return f"Error — {exc}"
 
     def chat(self, message: str, history: list[dict], provider: str = "local") -> str:
         if self.graph is None:
+            if settings.demo_mode:
+                return "The demo corpus is not loaded yet. Please try again shortly."
             return "Please upload a PDF first — I have no documents indexed yet."
 
         try:
@@ -61,7 +81,7 @@ class RagApp:
                 {"question": message, "provider": provider}, config=run_config("ui")
             )
         except ValueError as exc:  # hosted selected but no API key
-            return f"⚠️ {exc}"
+            return f"Error — {exc}"
 
         if state["refused"]:
             return state["answer"]
@@ -72,6 +92,8 @@ class RagApp:
 
     def voice_ask(self, audio_path: str | None, provider: str = "local"):
         if self.graph is None:
+            if settings.demo_mode:
+                return "", "The demo corpus is not loaded yet.", None
             return "", "Please upload a PDF first.", None
 
         question = transcribe(audio_path)
@@ -83,7 +105,7 @@ class RagApp:
                 {"question": question, "provider": provider}, config=run_config("voice")
             )
         except ValueError as exc:
-            return question, f"⚠️ {exc}", None
+            return question, f"Error — {exc}", None
 
         answer = state["answer"]
 
@@ -98,262 +120,134 @@ class RagApp:
         return question, answer_display, audio_out
 
 
-# Theme
+TRACE_RETENTION_DAYS = 14  # configured on the LangSmith project; stated here for visitors
 
-INK = gr.themes.Color(
-    name="ink",
-    c50="#EAF0FB",
-    c100="#D3DCF0",
-    c200="#9AA8C7",
-    c300="#6B7A9E",
-    c400="#3D4A6B",
-    c500="#232D47",
-    c600="#182036",
-    c700="#121A2C",
-    c800="#0D1424",
-    c900="#0A0E1A",
-    c950="#070B14",
-)
-
-CYAN = gr.themes.Color(
-    name="icecyan",
-    c50="#EFFDFF",
-    c100="#D5F8FC",
-    c200="#AEEFF6",
-    c300="#8AE6F0",
-    c400="#6EE7F0",
-    c500="#3ECBDA",
-    c600="#22A9B8",
-    c700="#178491",
-    c800="#12626C",
-    c900="#0E4A52",
-    c950="#082E33",
-)
-
-THEME = gr.themes.Base(
-    primary_hue=CYAN,
-    neutral_hue=INK,
-    font=[gr.themes.GoogleFont("Space Grotesk"), "system-ui", "sans-serif"],
-    font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "ui-monospace", "monospace"],
-    radius_size=gr.themes.sizes.radius_lg,
-).set(
-    body_background_fill="#070B14",
-    body_text_color="#E6EAF2",
-    body_text_color_subdued="#8B94A7",
-    background_fill_primary="#0D1424",
-    background_fill_secondary="#121A2C",
-    border_color_primary="#1F2A44",
-    block_background_fill="#0D1424",
-    block_border_color="#1F2A44",
-    block_label_background_fill="#121A2C",
-    block_label_text_color="#8B94A7",
-    block_title_text_color="#E6EAF2",
-    input_background_fill="#121A2C",
-    input_border_color="#1F2A44",
-    input_border_color_focus="#3ECBDA",
-    button_primary_background_fill="#22A9B8",
-    button_primary_background_fill_hover="#3ECBDA",
-    button_primary_text_color="#070B14",
-    button_secondary_background_fill="#182036",
-    button_secondary_text_color="#E6EAF2",
-    color_accent_soft="#10333B",
-    shadow_drop="0 1px 2px rgba(0,0,0,0.4)",
-    shadow_drop_lg="0 8px 30px rgba(0,0,0,0.45)",
-)
-
-CSS = """
-/* ---- header ------------------------------------------------------------ */
-#hdr {
-    padding: 28px 8px 18px 8px;
-    border-bottom: 1px solid #1F2A44;
-    margin-bottom: 4px;
-}
-#hdr .wordmark {
-    font-family: 'Space Grotesk', system-ui, sans-serif;
-    font-size: 1.9rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    color: #E6EAF2;
-    margin: 0;
-}
-#hdr .wordmark .tick { color: #6EE7F0; }
-#hdr .tagline {
-    color: #8B94A7;
-    font-size: 0.95rem;
-    margin: 6px 0 0 0;
-}
- 
-/* ---- status rail: real system state as monospace badges ---------------- */
-#rail {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-top: 14px;
-}
-#rail .badge {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-    font-size: 0.72rem;
-    letter-spacing: 0.04em;
-    color: #8B94A7;
-    background: #121A2C;
-    border: 1px solid #1F2A44;
-    border-radius: 6px;
-    padding: 5px 10px;
-}
-#rail .badge b {
-    color: #E6EAF2;
-    font-weight: 600;
-}
-#rail .badge.live::before {
-    content: "●";
-    color: #6EE7F0;
-    margin-right: 7px;
-    font-size: 0.6rem;
-    vertical-align: 1px;
-}
- 
-/* ---- corpus panel -------------------------------------------------------- */
-#corpus-panel {
-    border: 1px solid #1F2A44;
-    border-radius: 12px;
-    background: #0D1424;
-    padding: 6px;
-}
-#status-box textarea {
-    font-family: 'JetBrains Mono', ui-monospace, monospace !important;
-    font-size: 0.82rem !important;
+# OpenAI-compatible hosts the hosted switch is known to point at. Anything else
+# falls back to the bare hostname, so the disclosure is never vaguer than the config.
+_PROVIDER_NAMES = {
+    "api.groq.com": "Groq",
+    "api.openai.com": "OpenAI",
+    "api.together.xyz": "Together AI",
+    "openrouter.ai": "OpenRouter",
+    "api.fireworks.ai": "Fireworks AI",
+    "api.mistral.ai": "Mistral",
 }
 
-/* Uploaded-file preview: the filename is a download link, and Gradio derives
-   link + row-highlight colors from pale primary tints. Scoped to #file-box
-   only, so nothing else is affected. */
-#file-box .file-preview,
-#file-box .file-preview td,
-#file-box .file-preview span,
-#file-box .file-preview p {
-    color: #E6EAF2 !important;
-    background: transparent !important;
-}
-#file-box .file-preview a,
-#file-box a {
-    color: #8AE6F0 !important;          /* filename link: readable ice cyan */
-    text-decoration: none;
-}
-#file-box .file-preview a:hover,
-#file-box a:hover {
-    text-decoration: underline;
-}
-#file-box .file-preview tr,
-#file-box .file-preview tbody tr {
-    background: #121A2C !important;      /* dark row instead of pale highlight */
-    border-color: #1F2A44 !important;
-}
-#file-box .wrap, #file-box .or {
-    color: #8B94A7 !important;           /* "drop file here / or" helper text */
-}
- 
-/* ---- chat ---------------------------------------------------------------- */
-#chat-panel { margin-top: 10px; }
-.message-wrap .bot, .message-wrap .user { border-radius: 12px !important; }
- 
-/* Contrast guarantee: user bubbles get a dark teal surface with light text,
-   bot bubbles a neutral dark surface, regardless of theme-derived tints. */
-.message.user, .message-wrap .user, div[class*="user"] .message {
-    background: #10333B !important;
-    color: #E6EAF2 !important;
-    border: 1px solid #178491 !important;
-}
-.message.bot, .message-wrap .bot {
-    background: #121A2C !important;
-    color: #E6EAF2 !important;
-    border: 1px solid #1F2A44 !important;
-}
-.message.user *, .message.bot * { color: #E6EAF2; }
- 
-/* focus visibility + reduced motion, quietly ------------------------------ */
-:focus-visible { outline: 2px solid #3ECBDA !important; outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-    * { animation: none !important; transition: none !important; }
-}
- 
-footer { display: none !important; }
 
-#voice-panel {
-    border: 1px solid #1F2A44 !important;
-    border-radius: 12px;
-    background: #0D1424;
-    margin-top: 10px;
-}
-#heard-box textarea {
-    font-family: 'JetBrains Mono', ui-monospace, monospace !important;
-    font-size: 0.82rem !important;
-}
-#provider-panel {
-    border: 1px solid #1F2A44;
-    border-radius: 12px;
-    background: #0D1424;
-    padding: 10px 12px;
-    margin-top: 10px;
-}
-"""
+def _engine(provider: str) -> tuple[str, str]:
+    """(provider display name, model id) for an engine, read from live settings."""
+    if provider == "hosted":
+        host = urlparse(settings.hosted_base_url).hostname or ""
+        return _PROVIDER_NAMES.get(host, host or "API provider"), settings.hosted_model
+    return "Ollama", settings.ollama_model
 
 
 def _privacy_text(provider: str) -> str:
     """Live privacy disclosure — must match the selected engine, not the default."""
+    name, model = _engine(provider)
     if provider == "local" and not settings.tracing_enabled:
-        return "🔒 **Local** — documents, embeddings, and answers stay on this machine."
+        return "**Local** — documents, embeddings, and answers stay on this machine."
     if provider == "local":
-        text = "🔒 **Local** — the model runs on this machine."
+        text = "**Local** — the model runs on this machine."
     else:
         text = (
-            "☁️ **Hosted** — your question and the retrieved excerpts are sent "
-            "to the configured API provider."
+            f"**Hosted** — your question and the retrieved excerpts are sent to {name} (`{model}`)."
         )
     if settings.tracing_enabled:
         text += (
-            "\n\n📈 **Monitoring** — each question, its retrieved excerpts, and the answer "
-            "are recorded in LangSmith and kept for 14 days."
+            "\n\n**Monitoring** — each question, its retrieved excerpts, and the answer "
+            f"are recorded in LangSmith and kept for {TRACE_RETENTION_DAYS} days."
         )
     return text
 
 
+def _mode_changed(mode: str):
+    """Public demo: Hosted shows the live chat, Local shows how to run it yourself."""
+    return gr.Column(visible=mode == "hosted"), gr.Column(visible=mode == "local")
+
+
 def build_demo() -> gr.Blocks:
     app = RagApp()
+    demo_mode = settings.demo_mode
+    traced = settings.tracing_enabled
+    threshold = settings.refusal_threshold
+    corpus_name = settings.demo_corpus_name
+    provider_name, model = _engine(settings.llm_provider)
 
-    corpus_state = "corpus loaded" if app.graph is not None else "awaiting first upload"
-
-    if settings.demo_mode:
-        tagline = (
-            f"Ask questions about {settings.demo_corpus_name}. Every answer cites its evidence."
-        )
+    if demo_mode:
+        tagline = f"Ask questions about {corpus_name}. Every answer cites its evidence."
+        corpus_pill = "preloaded · read-only" if app.graph is not None else "not loaded"
     else:
         tagline = "Ask questions of your own documents. Every answer cites its evidence."
+        corpus_pill = "loaded" if app.graph is not None else "awaiting upload"
 
-    header_html = f"""
-    <div id="hdr">
-      <p class="wordmark">Local RAG<span class="tick">_</span></p>
-      <p class="tagline">{tagline}</p>
-      <div id="rail">
-        <span class="badge live">INDEX &nbsp;<b>{corpus_state}</b></span>
-      </div>
-    </div>
-    """
+    raw = {"elem_classes": "vx-raw"}  # un-boxed wrapper for hand-written sections
 
-    with gr.Blocks(title="Local RAG Chat") as demo:
-        gr.HTML(header_html)
+    with gr.Blocks(title="rag-voice-chat") as demo:
+        gr.HTML(nav_html(), **raw)
+        gr.HTML(hero_html(tagline, corpus_pill, model, provider_name, threshold, traced), **raw)
+        gr.HTML(steps_html(demo_mode, threshold), **raw)
+        gr.HTML(workspace_head_html(demo_mode, corpus_name), **raw)
 
-        if settings.demo_mode:
-            examples = "\n".join(
-                f"- *{q.strip()}*" for q in settings.demo_examples.split("|") if q.strip()
-            )
-            gr.Markdown(
-                f"**Demo** — this instance answers questions about "
-                f"**{settings.demo_corpus_name}**. Every answer cites the page it came "
-                f"from, and the system declines when the document doesn't support an "
-                f"answer.\n\nTry asking:\n{examples}\n\n"
-                f"<sub>{settings.demo_corpus_attribution}</sub>"
-            )
+        if demo_mode:
+            # Public demo: read-only corpus and a fixed engine. The upload widget is
+            # never built, so there is nothing for a visitor to re-enable.
+            provider = gr.State(settings.llm_provider)
+            with gr.Group(elem_id="mode-panel"):
+                mode = gr.Radio(
+                    choices=[("Hosted: ask here", "hosted"), ("Local: run it yourself", "local")],
+                    value="hosted",
+                    label="How do you want to use it?",
+                    info="Hosted answers here from the preloaded document. Local shows how "
+                    "to run it on your machine with your own PDFs.",
+                    elem_id="mode-switch",
+                )
+            with gr.Column(visible=True) as hosted_view:
+                gr.HTML(
+                    data_notice_html(
+                        corpus_name,
+                        hosted=settings.llm_provider == "hosted",
+                        provider_name=provider_name,
+                        model=model,
+                        traced=traced,
+                        retention_days=TRACE_RETENTION_DAYS,
+                        attribution=settings.demo_corpus_attribution,
+                    ),
+                    **raw,
+                )
+                examples = [q.strip() for q in settings.demo_examples.split("|") if q.strip()]
+
+                def demo_chat(message: str, history: list[dict]) -> str:
+                    return app.chat(message, history, settings.llm_provider)
+
+                with gr.Column(elem_id="chat-panel"):
+                    gr.ChatInterface(
+                        fn=demo_chat,
+                        # No additional_inputs here, so Gradio renders the examples as
+                        # clickable cards inside the chat instead of a table beneath it.
+                        examples=examples,
+                        # Caching would call the LLM at startup and log traces no visitor made.
+                        cache_examples=False,
+                        chatbot=gr.Chatbot(
+                            height=520,
+                            show_label=False,
+                            placeholder=(
+                                "<div style='color:#8f8f8f;font-size:0.9375rem;'>"
+                                "Pick a suggestion or write your own question."
+                                "</div>"
+                            ),
+                        ),
+                        textbox=gr.Textbox(
+                            placeholder=f"Ask a question about {corpus_name}…",
+                            show_label=False,
+                        ),
+                    )
+            with gr.Column(visible=False) as local_view:
+                gr.HTML(local_setup_html(), **raw)
+            mode.change(_mode_changed, inputs=mode, outputs=[hosted_view, local_view])
         else:
+            # Running on your own machine: uploads are always available, and the
+            # engine starts on the configured default (local in .env.example).
             with gr.Group(elem_id="corpus-panel"):
                 with gr.Row():
                     file_box = gr.File(
@@ -362,57 +256,46 @@ def build_demo() -> gr.Blocks:
                         type="filepath",
                         elem_id="file-box",
                     )
-
                     status = gr.Textbox(
                         label="Index status",
                         interactive=False,
                         elem_id="status-box",
                         placeholder="Nothing indexed this session yet. Upload a PDF to start.",
                     )
-
             file_box.upload(app.upload, inputs=file_box, outputs=status)
 
-        if settings.demo_mode:
-            provider = gr.State(settings.llm_provider)
-            gr.Markdown(_privacy_text(settings.llm_provider))
-        else:
             with gr.Group(elem_id="provider-panel"):
                 provider = gr.Radio(
                     choices=["local", "hosted"],
                     value=settings.llm_provider,
                     label="Answer engine",
-                    info="Hosted mode requires HOSTED_API_KEY in .env.",
+                    info="Hosted needs HOSTED_API_KEY in .env; see the README.",
                     elem_id="provider-switch",
                 )
                 privacy_note = gr.Markdown(_privacy_text(settings.llm_provider))
-
             provider.change(_privacy_text, inputs=provider, outputs=privacy_note)
 
-        with gr.Column(elem_id="chat-panel"):
-            gr.ChatInterface(
-                fn=app.chat,
-                additional_inputs=[provider],
-                chatbot=gr.Chatbot(
-                    height=520,
-                    show_label=False,
-                    placeholder=(
-                        "<div style='color:#8B94A7;font-size:0.95rem;'>"
-                        "Upload a PDF above, then ask it anything."
-                        "</div>"
+            with gr.Column(elem_id="chat-panel"):
+                gr.ChatInterface(
+                    fn=app.chat,
+                    additional_inputs=[provider],
+                    chatbot=gr.Chatbot(
+                        height=520,
+                        show_label=False,
+                        placeholder=(
+                            "<div style='color:#8f8f8f;font-size:0.9375rem;'>"
+                            "Upload a PDF above, then ask it anything."
+                            "</div>"
+                        ),
                     ),
-                ),
-                textbox=gr.Textbox(
-                    placeholder=(
-                        f"Ask a question about {settings.demo_corpus_name}…"
-                        if settings.demo_mode
-                        else "Ask a question about your documents…"
+                    textbox=gr.Textbox(
+                        placeholder="Ask a question about your documents…",
+                        show_label=False,
                     ),
-                    show_label=False,
-                ),
-            )
+                )
 
         if VOICE_AVAILABLE:
-            with gr.Accordion("🎙️ Voice mode", open=True, elem_id="voice-panel"):
+            with gr.Accordion("Voice mode", open=True, elem_id="voice-panel"):
                 with gr.Row():
                     mic = gr.Audio(sources=["microphone"], type="filepath", label="Ask by voice")
                     heard = gr.Textbox(label="What I heard", interactive=False, elem_id="heard-box")
@@ -424,11 +307,18 @@ def build_demo() -> gr.Blocks:
                     inputs=[mic, provider],
                     outputs=[heard, voice_answer, speaker],
                 )
-        elif not settings.demo_mode:
+        elif not demo_mode:
             gr.Markdown(
-                "*🎙️ Voice mode requires a native Apple Silicon run "
+                "*Voice mode requires a native Apple Silicon run "
                 "(MLX Whisper). Running in text-only mode.*"
             )
+
+        gr.HTML(flow_html(provider_name, threshold), **raw)
+        gr.HTML(
+            monitoring_html(traced, TRACE_RETENTION_DAYS, settings.rerank_top_k, threshold),
+            **raw,
+        )
+        gr.HTML(footer_html(), **raw)
 
     return demo
 
