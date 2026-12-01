@@ -1,0 +1,54 @@
+# Fixed question set for the live benchmark (evaluation/benchmark_live.py).
+# Corpus: NIST AI 100-1, AI Risk Management Framework 1.0 (demo/corpus.pdf).
+# expected_pages are PDF page numbers, as in golden_demo.yaml. An answer counts as
+# grounded when it cites at least one of them.
+# Unanswerable questions fall in two groups: far off-topic, and "adjacent" ones that
+# share AI vocabulary with the corpus but that it does not answer.
+version: 1
+cases:
+  # Answerable: framing and risk
+  - {id: b-risk-definition, answerable: true, expected_pages: [9], question: "How does the AI RMF define risk?"}
+  - {id: b-risk-tolerance, answerable: true, expected_pages: [12], question: "What is risk tolerance, and does the framework prescribe it?"}
+  - {id: b-prioritization, answerable: true, expected_pages: [12, 13], question: "How should an organization prioritize AI risks?"}
+  - {id: b-measurement-challenges, answerable: true, expected_pages: [10, 11], question: "Why is measuring AI risk difficult?"}
+  - {id: b-residual-risk, answerable: true, expected_pages: [13, 37], question: "What is residual risk?"}
+  - {id: b-audience, answerable: true, expected_pages: [7, 26, 47], question: "Is the AI RMF mandatory or voluntary to use?"}
+  - {id: b-traditional-software, answerable: true, expected_pages: [43, 44], question: "How do AI risks differ from traditional software risks?"}
+  # Answerable: trustworthiness
+  - {id: b-trust-characteristics, answerable: true, expected_pages: [8, 17], question: "List the characteristics of trustworthy AI systems."}
+  - {id: b-tradeoffs, answerable: true, expected_pages: [17, 18], question: "Are there tradeoffs between the trustworthiness characteristics?"}
+  - {id: b-valid-reliable, answerable: true, expected_pages: [18, 19], question: "What does it mean for an AI system to be valid and reliable?"}
+  - {id: b-accuracy-robustness, answerable: true, expected_pages: [19], question: "How do accuracy and robustness relate to each other?"}
+  - {id: b-safety, answerable: true, expected_pages: [20], question: "What practical approaches does the framework suggest for AI safety?"}
+  - {id: b-secure-resilient, answerable: true, expected_pages: [20], question: "What is the difference between a secure and a resilient AI system?"}
+  - {id: b-transparency, answerable: true, expected_pages: [20, 21], question: "What does accountability and transparency mean for AI systems?"}
+  - {id: b-explain-interpret, answerable: true, expected_pages: [21, 22], question: "How is explainability different from interpretability?"}
+  - {id: b-privacy, answerable: true, expected_pages: [21, 22], question: "What does privacy-enhanced AI mean?"}
+  - {id: b-bias-categories, answerable: true, expected_pages: [23], question: "What are the three categories of AI bias identified by NIST?"}
+  # Answerable: the Core and profiles
+  - {id: b-govern-crosscutting, answerable: true, expected_pages: [25, 27], question: "Why is GOVERN described as a cross-cutting function?"}
+  - {id: b-map, answerable: true, expected_pages: [30, 31], question: "What is the purpose of the MAP function?"}
+  - {id: b-measure, answerable: true, expected_pages: [33, 34], question: "What does the MEASURE function involve?"}
+  - {id: b-manage, answerable: true, expected_pages: [37, 38], question: "What happens in the MANAGE function?"}
+  - {id: b-post-deployment, answerable: true, expected_pages: [38], question: "What should post-deployment monitoring of an AI system include?"}
+  - {id: b-playbook, answerable: true, expected_pages: [26, 34, 37], question: "What is the NIST AI RMF Playbook?"}
+  - {id: b-profiles, answerable: true, expected_pages: [38, 39], question: "What are AI RMF profiles?"}
+  - {id: b-profile-types, answerable: true, expected_pages: [38, 39], question: "What is the difference between use-case, temporal, and cross-sectoral profiles?"}
+  # Answerable: actors and appendices
+  - {id: b-tevv, answerable: true, expected_pages: [40, 41], question: "What do TEVV tasks involve?"}
+  - {id: b-governance-actors, answerable: true, expected_pages: [42], question: "Which actors are responsible for AI governance in an organization?"}
+  - {id: b-human-ai, answerable: true, expected_pages: [45, 46], question: "What challenges does human-AI interaction create for risk management?"}
+  - {id: b-attributes, answerable: true, expected_pages: [47], question: "What key attributes guided the development of the AI RMF?"}
+  - {id: b-effectiveness, answerable: true, expected_pages: [24], question: "How will the effectiveness of the AI RMF be evaluated?"}
+  # Unanswerable: far off-topic
+  - {id: u-capital, answerable: false, question: "What is the capital of Australia?"}
+  - {id: u-sourdough, answerable: false, question: "How do I bake sourdough bread?"}
+  - {id: u-world-cup, answerable: false, question: "Who won the 2022 FIFA World Cup?"}
+  - {id: u-okta, answerable: false, question: "How do I configure single sign-on in Okta?"}
+  - {id: u-aws-price, answerable: false, question: "How much does an AWS t4g.small instance cost per month?"}
+  # Unanswerable: adjacent (AI vocabulary, not covered by the document)
+  - {id: u-eu-ai-act, answerable: false, question: "What fines does the EU AI Act impose for non-compliance?"}
+  - {id: u-gpt4-params, answerable: false, question: "How many parameters does GPT-4 have?"}
+  - {id: u-bert-lr, answerable: false, question: "What learning rate should I use to fine-tune a BERT model?"}
+  - {id: u-rag-library, answerable: false, question: "Which Python library is best for building a RAG pipeline?"}
+  - {id: u-genai-profile, answerable: false, question: "What does the 2024 Generative AI Profile add to the AI RMF?"}

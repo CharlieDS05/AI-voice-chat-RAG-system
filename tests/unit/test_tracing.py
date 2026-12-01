@@ -36,9 +36,16 @@ def test_tracing_is_on_with_switch_and_key():
     assert settings.tracing_enabled
 
 
+def test_unknown_client_adds_no_tag():
+    # A caller can't invent tags: anything outside the allow-list is ignored.
+    assert run_config("api", client="anything-else")["tags"] == ["api"]
+    assert run_config("api", client=None)["tags"] == ["api"]
+
+
 def test_run_config_labels():
     assert run_config("api")["tags"] == ["api"]
-    assert run_config("api", synthetic=True)["tags"] == ["api", "smoke-test"]
+    assert run_config("api", client="smoke-test")["tags"] == ["api", "smoke-test"]
+    assert run_config("api", client="benchmark")["tags"] == ["api", "benchmark"]
     assert run_config("ui")["metadata"]["channel"] == "ui"
 
 
@@ -70,7 +77,7 @@ def test_refusal_trace_has_no_generation_step(monkeypatch):
         raise AssertionError("the model must not be called for a refused question")
 
     monkeypatch.setattr(graph_module, "generate_answer", model_must_not_run)
-    state, run = _traced_run(monkeypatch, -11.0, run_config("api", synthetic=True))
+    state, run = _traced_run(monkeypatch, -11.0, run_config("api", client="smoke-test"))
 
     assert state["refused"]
     assert run.root["name"] == "rag-question"
