@@ -6,6 +6,7 @@ is labeled with its citation metadata so the model can cite by copying
 the label adjacent to the text it used.
 """
 
+import re
 from dataclasses import dataclass
 
 from langchain_core.documents import Document
@@ -18,6 +19,21 @@ from app.generation.prompts import load_prompt
 class GroundedAnswer:
     answer: str
     sources: list[dict]  # citation metadata of the chunks shown to the LLM
+
+
+# A citation as models actually write it: [ ] or gpt-oss's 【 】 brackets, with or
+# without spaces inside, any capitalisation of "source". Group 1 is the label.
+_CITATION = re.compile(r"[\[【]\s*source\s*:\s*([^\]】]*?)\s*[\]】]", re.IGNORECASE)
+
+
+def normalize_citations(text: str) -> str:
+    """Rewrite every citation into the exact form the prompt asks for.
+
+    The excerpts are labelled "[source: corpus.pdf, p.42]", and the UI, the smoke
+    test and the benchmark all look for that form. Models drift from it, for
+    example "[ source: corpus.pdf, p.42 ]", so one function restores it.
+    """
+    return _CITATION.sub(r"[source: \1]", text)
 
 
 def format_context(docs: list[Document]) -> str:
@@ -35,9 +51,7 @@ def generate_answer(
     """Build the grounded prompt and query the configured LLM."""
     prompt = load_prompt()
     rendered = prompt.render(context=format_context(docs), question=question)
-    answer = complete(rendered, provider=provider)
-    # gpt-oss models write citations with 【 】; convert to the [ ] format the prompt asks for
-    answer = answer.replace("【", "[").replace("】", "]")
+    answer = normalize_citations(complete(rendered, provider=provider))
 
     sources = [
         {
