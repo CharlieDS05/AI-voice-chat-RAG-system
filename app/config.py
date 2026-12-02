@@ -64,7 +64,11 @@ class Settings(BaseSettings):
 
     # Generation
     temperature: float = 0.0
-    max_answer_tokens: int = 512
+    # Shared by the model's hidden reasoning and the visible answer. At 512, 9 of 31
+    # benchmark answers (2 Dec 2026) hit the limit: reasoning alone used up to 510.
+    # Finished answers used at most 439. It is a ceiling, not a cost: answers that
+    # finish early use (and are billed for) only what they need.
+    max_answer_tokens: int = 2048
     prompt_file: str = "prompts/rag_system.yaml"
 
     # Answerability gate

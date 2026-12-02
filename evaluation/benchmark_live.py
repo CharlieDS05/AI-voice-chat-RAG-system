@@ -6,10 +6,12 @@ stay separate from real visitors. Requests are spaced out to stay under the
 API's rate limit (10 per minute).
 
 Prints one line per question and a summary:
-  - answered:  answerable questions that got an answer with a citation
+  - answered:  answerable questions that got a complete answer with a citation
   - grounded:  of those, answers citing at least one expected page
-  - refused:   unanswerable questions that were refused
+  - declined:  unanswerable questions declined, by the gate or by the model
+  - cut off:   answers that hit the length limit
   - latency:   time to the full answer, measured from this machine
+Each question's answer text is saved with the results.
 
 Usage:
     API_KEY=... python -m evaluation.benchmark_live https://<host>
@@ -25,7 +27,7 @@ from pathlib import Path
 import httpx
 import yaml
 
-from evaluation.live_metrics import percentile
+from evaluation.live_metrics import outcome, percentile
 
 SPACING_SECONDS = 7.0  # 60 s / 7 s = about 8.5 requests per minute, under the limit of 10
 
@@ -51,6 +53,9 @@ def ask(client: httpx.Client, base: str, key: str, question: str) -> tuple[dict,
 
 
 def main() -> int:
+    if len(sys.argv) != 2 or "API_KEY" not in os.environ:
+        print("usage: API_KEY=... python -m evaluation.benchmark_live https://<host>")
+        return 2
     base = sys.argv[1].rstrip("/")
     key = os.environ["API_KEY"]
     cases = yaml.safe_load(Path("evaluation/benchmark_questions.yaml").read_text())["cases"]
@@ -62,24 +67,27 @@ def main() -> int:
                 time.sleep(SPACING_SECONDS)
             body, seconds = ask(client, base, key, c["question"])
             pages = sorted({s["page"] for s in body["sources"]})
-            answered = not body["refused"] and "[source:" in body["answer"]
+            kind = outcome(body["refused"], body["answer"])
+            answered = kind == "answered" and "[source:" in body["answer"]
             grounded = answered and bool(set(pages) & set(c.get("expected_pages", [])))
-            ok = grounded if c["answerable"] else body["refused"]
+            ok = grounded if c["answerable"] else kind in ("gate", "declined")
             rows.append(
                 {
                     "id": c["id"],
                     "answerable": c["answerable"],
                     "refused": body["refused"],
+                    "outcome": kind,
                     "answered": answered,
                     "grounded": grounded,
                     "ok": ok,
                     "top_score": body["top_score"],
                     "pages": pages,
                     "seconds": round(seconds, 3),
+                    "answer": body["answer"],
                 }
             )
             print(
-                f"{'PASS' if ok else 'MISS'}  {c['id']:<26} refused={body['refused']!s:<5} "
+                f"{'PASS' if ok else 'MISS'}  {c['id']:<26} {kind:<9} "
                 f"top_score={body['top_score']:+6.2f}  {seconds:5.2f}s  pages={pages}"
             )
 
@@ -87,14 +95,20 @@ def main() -> int:
     unanswerable = [r for r in rows if not r["answerable"]]
     answered = [r for r in answerable if r["answered"]]
     grounded = [r for r in answered if r["grounded"]]
-    refused_ok = [r for r in unanswerable if r["refused"]]
-    lat_answer = [r["seconds"] for r in rows if not r["refused"]]
-    lat_refuse = [r["seconds"] for r in rows if r["refused"]]
+    by_gate = [r for r in unanswerable if r["outcome"] == "gate"]
+    by_model = [r for r in unanswerable if r["outcome"] == "declined"]
+    cut_off = [r for r in rows if r["outcome"] == "truncated"]
+    lat_answer = [r["seconds"] for r in rows if r["outcome"] == "answered"]
+    lat_refuse = [r["seconds"] for r in rows if r["outcome"] == "gate"]
 
     print(f"\nanswered  {len(answered)}/{len(answerable)} answerable questions")
     print(f"grounded  {len(grounded)}/{len(answered)} answers cite an expected page")
-    print(f"refused   {len(refused_ok)}/{len(unanswerable)} unanswerable questions")
-    for name, values in (("answered", lat_answer), ("refused", lat_refuse)):
+    print(
+        f"declined  {len(by_gate) + len(by_model)}/{len(unanswerable)} unanswerable questions "
+        f"({len(by_gate)} by the gate, {len(by_model)} by the model)"
+    )
+    print(f"cut off   {len(cut_off)}/{len(rows)} answers hit the length limit")
+    for name, values in (("answered", lat_answer), ("gate", lat_refuse)):
         if values:
             print(
                 f"latency {name:<8} n={len(values):<3} p50={percentile(values, 50):.2f}s "

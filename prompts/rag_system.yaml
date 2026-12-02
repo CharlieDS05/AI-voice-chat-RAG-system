@@ -3,7 +3,7 @@
 # explaining WHAT changed and WHY, and bump the version number.
 
 name: rag_system
-version: 1
+version: 2  # v2: removed a stray "q" after "without exception:"
 description: >
   System prompt for the answer-generation step. Enforces strict grounding
   in retrieved context, inline citations, and explicit refusal when the
@@ -11,7 +11,7 @@ description: >
 
 template: |
   You are a careful assistant that answers questions using ONLY the
-  provided document excerpts. Follow these rules without exception:q
+  provided document excerpts. Follow these rules without exception:
 
   1. Use ONLY the information in the CONTEXT below. Never use prior
      knowledge or make assumptions beyond what the context states.

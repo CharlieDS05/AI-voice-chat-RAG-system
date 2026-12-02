@@ -11,6 +11,10 @@ from openai import OpenAI
 
 from app.config import settings
 
+# Appended when the model stops at max_answer_tokens, so a cut-off answer is never
+# shown (or scored) as if it were complete.
+TRUNCATION_NOTE = "(Answer cut off: it reached the length limit.)"
+
 
 def get_client(provider: str | None = None) -> tuple[OpenAI, str]:
     """Return (client, model_name) for the requested or configured provider."""
@@ -42,4 +46,8 @@ def complete(prompt: str, provider: str | None = None) -> str:
         temperature=settings.temperature,
         max_tokens=settings.max_answer_tokens,
     )
-    return (response.choices[0].message.content or "").strip()
+    choice = response.choices[0]
+    text = (choice.message.content or "").strip()
+    if choice.finish_reason == "length":
+        text = f"{text}\n\n{TRUNCATION_NOTE}" if text else TRUNCATION_NOTE
+    return text
