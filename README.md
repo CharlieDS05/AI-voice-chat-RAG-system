@@ -18,6 +18,8 @@ about training a transformer model?"* to watch it refuse.
 |---|---|
 | Demo golden set (7 cases, hosted `gpt-oss-120b`) | retrieval hit rate 1.0 · refusal accuracy 1.0 · citation presence 1.0 · 0 false refusals |
 | Live smoke test against the deployed URL | 7/7 |
+| Live benchmark, 40 questions against the deployed URL (3 Dec 2026) | answered 30/30 · all 30 cite an expected page · declined 10/10 unanswerable · 0 cut off |
+| Production latency, measured on the server from traces | answers p50 2.07 s / p95 3.02 s · refusals p50 1.04 s |
 | Faithfulness (Ragas, 12-case real-document set) | 0.92 at full judge coverage |
 | Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25, threshold −5.0 |
 | Container | ≈500 MB compressed (arm64) · 525 MiB peak memory under a 1 GB limit · ~5 s to healthy |
@@ -468,6 +470,51 @@ regressions:
   changed; one existing case's expected pages had been overwritten. The original
   values were recovered from an earlier evaluation report.
 
+### Live benchmark and production metrics
+
+The deployed demo is traced in LangSmith (project `rag-demo-prod`). Every question
+becomes one trace, tagged with where it came from (`api`, `ui`, `voice`) and with
+the build that served it (`app_version`). Traffic sent on purpose carries a second
+tag, `smoke-test` or `benchmark`, so real visitors stay separate.
+
+- `evaluation/benchmark_questions.yaml` — 40 fixed questions: 30 answerable, each
+  with the pages that hold the answer, and 10 unanswerable (5 off-topic, 5
+  "adjacent" ones that use the framework's vocabulary but aren't answered by it)
+- `evaluation/benchmark_live.py` — sends them to the live `/ask` endpoint, spaced
+  to stay under the rate limit, and saves every answer to `evaluation/results/`
+- `evaluation/live_metrics.py` — reads the production traces back and prints the
+  table below
+
+```bash
+API_KEY=... python -m evaluation.benchmark_live https://52-44-32-240.sslip.io
+LANGSMITH_API_KEY=<read key> python -m evaluation.live_metrics --days 1 --version <build>
+```
+
+Each question ends one of four ways: **answered**; refused by the **gate** (the
+reranker score is below the threshold, so the model is never called); **declined**
+by the model (the gate let it through, and the model gave the prompt's refusal
+sentence); or **cut off** at the token limit.
+
+**Build `064e327e`, 3 December 2026** (latency measured on the server, from the
+start to the end of each question; p95 is withheld below 20 samples):
+
+| Traffic | Questions | Gate refusals | Model declines | Cut off | Errors | Answer latency p50 / p95 | Refusal latency p50 / p95 | Median tokens per answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| benchmark | 40 | 9 (22%) | 1 (2%) | 0 (0%) | 0 | 2.07 s / 3.02 s | 1.04 s / n<20 | 1325 |
+| smoke-test | 7 | 2 (29%) | 0 (0%) | 0 (0%) | 0 | 2.65 s / n<20 | 0.98 s / n<20 | 1455 |
+
+All 30 answerable questions were answered and every answer cited an expected page.
+All 10 unanswerable questions were declined: 9 by the gate, and 1 by the model.
+That one, *"What does the 2024 Generative AI Profile add to the AI RMF?"*, scored
++2.75 because it is full of the framework's own terms, so the gate let it through;
+the model then read the excerpts and declined. Two layers, each covering what the
+other can't.
+
+The first benchmark run (2 December, build `671fc786`) looked better than it was:
+**9 of 31 model calls had stopped at the 512-token limit**, but 6 of them had
+already written a citation, so they were scored as complete. See the engineering
+notes for what changed.
+
 ---
 
 ## Deployment (AWS)
@@ -602,6 +649,8 @@ aws ssm delete-parameters --names /rag-demo/API_KEY /rag-demo/HOSTED_API_KEY
   answers depend on the hosted provider's availability and rate limits.
 - **The demo URL is derived from its IP address.** Recreating the server with a
   new address changes the URL.
+- **Live metrics are mostly benchmark traffic so far.** Organic visitors are still
+  few, so their latency percentiles are withheld until there are enough samples.
 
 ---
 
@@ -617,6 +666,9 @@ aws ssm delete-parameters --names /rag-demo/API_KEY /rag-demo/HOSTED_API_KEY
 - **The public demo runs in hosted mode with uploads disabled.** Questions typed
   into it are sent to the model provider, along with excerpts of the public NIST
   document; the page says so.
+- **The public demo is traced.** Each question, its retrieved excerpts, and the
+  answer are recorded in LangSmith and kept for 14 days; the page says so. Local
+  runs are traced only if you configure a LangSmith key yourself.
 - **Uploaded documents and the vector store are git-ignored.** Deleting
   `chroma_db/` removes the derived embeddings along with the documents.
 - Note that ChromaDB ships anonymized telemetry enabled by default; set
@@ -649,9 +701,28 @@ problem taught:
   and a damaged answer key — see [When the gate fails](#when-the-gate-fails).
 - **The deployment target closed.** App Runner stopped accepting new customers
   during the project, so the same container moved to EC2.
+- **A correct answer failed the live smoke test.** The trace showed a normal stop
+  after 166 tokens and a citation written `[ source: corpus.pdf, p.42 ]`, with
+  spaces. Every consumer looked for `[source:`. One function now rewrites every
+  citation form, with tests built from the strings seen live. The first guess,
+  a token limit, was wrong; the trace said so before anything was changed.
+- **29% of answers were cut off, and the benchmark hid most of it.** `gpt-oss` is a
+  reasoning model: hidden reasoning and the visible answer share one token budget.
+  At 512 tokens, reasoning used 286–510 in the cut-off calls, while finished
+  answers needed at most 439. The limit is now 2048 (a ceiling, billed only as
+  used), and any answer that still hits it is marked as cut off. Re-run: 0 of 40
+  cut off, and median latency did not rise (2.18 s → 2.07 s on the server).
+- **"Tracing on" isn't "traces arriving".** The server's traces were going to a
+  separate LangSmith project the whole time. A foreground test that printed the
+  upload result proved the key worked before anything was changed.
 
 ## Changelog
 
+- **v1.3** — Production observability: LangSmith tracing with channel, build and
+  synthetic-traffic labels; a 40-question live benchmark and a metrics table read
+  from production traces. Fixes found by that measurement: citation-format
+  normalization and an answer-length limit that cut off 29% of answers. Redesigned
+  page with Hosted and Local modes.
 - **v1.2** — Public demo on AWS EC2 (Graviton): NIST AI RMF corpus, FastAPI
   service with fail-closed auth, HTTPS via Caddy, 7/7 on the demo golden set and
   the live smoke test.
