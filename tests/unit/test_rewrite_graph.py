@@ -117,19 +117,40 @@ def test_switch_off_means_no_rewrite(wired, monkeypatch):
     assert state["refused"] and state["refusal_reason"] == "gate" and calls["rewrite"] == []
 
 
-def test_unreachable_answer_model_refuses_clearly(monkeypatch):
-    from openai import APIError
+def _error(cls):
+    """An SDK exception without its constructor, which needs a real HTTP request."""
+
+    class Stub(cls):
+        def __init__(self):
+            Exception.__init__(self, cls.__name__)
+
+    return Stub()
+
+
+@pytest.mark.parametrize("kind", ["RateLimitError", "APITimeoutError", "InternalServerError"])
+def test_unreachable_answer_model_refuses_clearly(monkeypatch, kind):
+    import openai
 
     monkeypatch.setattr(graph_module, "retrieve", lambda q, index: [(DOC, +9.4)])
 
-    class RateLimited(APIError):  # skips the SDK's constructor, which needs a real request
-        def __init__(self):
-            Exception.__init__(self, "rate limited")
-
     def model_down(*args, **kwargs):
-        raise RateLimited()
+        raise _error(getattr(openai, kind))
 
     monkeypatch.setattr(graph_module, "generate_answer", model_down)
     state = graph_module.make_graph(bm25_index=None).invoke({"question": QUESTION})
     assert state["refused"] and state["refusal_reason"] == "model_unavailable"
     assert state["answer"] == settings.unavailable_message
+
+
+@pytest.mark.parametrize("kind", ["AuthenticationError", "NotFoundError", "BadRequestError"])
+def test_configuration_errors_are_not_disguised_as_busy(monkeypatch, kind):
+    import openai
+
+    monkeypatch.setattr(graph_module, "retrieve", lambda q, index: [(DOC, +9.4)])
+
+    def misconfigured(*args, **kwargs):
+        raise _error(getattr(openai, kind))
+
+    monkeypatch.setattr(graph_module, "generate_answer", misconfigured)
+    with pytest.raises(getattr(openai, kind)):
+        graph_module.make_graph(bm25_index=None).invoke({"question": QUESTION})

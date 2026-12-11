@@ -7,7 +7,11 @@ on:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    # A normal run takes minutes; never let a stuck call hold a runner for 6 hours
+    timeout-minutes: 25
     env:
+      # Print each case as it runs (Python buffers output when there's no terminal)
+      PYTHONUNBUFFERED: "1"
       # Generation runs hosted in CI (no Ollama on GitHub runners);
       # the provider switch makes this a pure configuration decision.
       LLM_PROVIDER: hosted

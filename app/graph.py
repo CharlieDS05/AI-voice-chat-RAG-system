@@ -18,7 +18,7 @@ from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
 from langgraph.graph import END, StateGraph
-from openai import APIError
+from openai import APIConnectionError, InternalServerError, RateLimitError
 
 from app.config import settings
 from app.generation.answer import generate_answer
@@ -109,9 +109,11 @@ def make_graph(bm25_index: BM25Index):
             result = generate_answer(
                 state["question"], state["docs"], provider=state.get("provider")
             )
-        except APIError as exc:
-            # Rate limit, timeout or outage: a limit was hit, so refuse clearly
-            # instead of failing the whole request.
+        except (RateLimitError, APIConnectionError, InternalServerError) as exc:
+            # Transient only: rate limit, timeout (a kind of connection error) or a
+            # provider outage. A limit was hit, so refuse clearly instead of failing
+            # the request. Configuration errors (bad key 401, unknown model 404,
+            # bad request 400) are NOT caught: they must fail loudly, not look busy.
             log.warning("answer model unavailable: %s", type(exc).__name__)
             return {
                 "answer": settings.unavailable_message,
