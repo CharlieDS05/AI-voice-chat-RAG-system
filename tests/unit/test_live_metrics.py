@@ -67,3 +67,9 @@ def test_markdown_hides_p95_for_small_samples():
     table = to_markdown(summarize([run(1.0, ["ui"])]), days=7, versions={"abc123"})
     assert "| visitors | 1 | 0 (0%) | 0 (0%) | 0 (0%) | 0 | 1.00 s / n<20 |" in table
     assert "build abc123" in table
+
+
+def test_unavailable_model_is_an_error_not_a_refusal():
+    assert outcome(True, settings.unavailable_message) == "unavailable"
+    s = summarize([run(30.0, ["ui"], refused=True, answer=settings.unavailable_message)])
+    assert (s["visitors"].errors, s["visitors"].refused) == (1, 0)

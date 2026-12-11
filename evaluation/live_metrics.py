@@ -47,8 +47,12 @@ def outcome(refused: bool, answer: str) -> str:
     - "declined":  the gate let it through, and the model gave the prompt's refusal sentence
     - "truncated": the model hit the length limit; the answer is incomplete
     - "answered":  a complete answer
+    - "unavailable": the answering model couldn't be reached (rate limit, timeout);
+                   says nothing about quality, so it counts as an error
     """
     answer = (answer or "").strip()
+    if answer == settings.unavailable_message:
+        return "unavailable"
     if refused:
         return "gate"
     if answer == settings.refusal_message:
@@ -103,7 +107,9 @@ def summarize(runs) -> dict[str, Summary]:
         seconds = (run.end_time - run.start_time).total_seconds()
         outputs = run.outputs or {}
         kind = outcome(outputs.get("refused", False), outputs.get("answer", ""))
-        if kind == "gate":
+        if kind == "unavailable":
+            s.errors += 1
+        elif kind == "gate":
             s.refused += 1
             s.refuse_seconds.append(seconds)
         elif kind == "declined":

@@ -66,9 +66,13 @@ Question
    │                     ├── RRF fusion → cross-encoder rerank → top-k
    └── Vector (dense)  ─┘
                                     │
-                            answerability gate
-                            ├── below threshold → refuse (LLM never called)
-                            └── above threshold → generate with citations
+                            answerability gate (scores the ORIGINAL question)
+                            ├── at or above −5.0 → generate with citations
+                            ├── −7.0 to −5.0, first try → rewrite: a small model
+                            │     proposes rephrasings → search again → gate again
+                            └── below → refuse (answering model never called)
+                                    │
+                            generate: the model itself may still decline
 ```
 
 The retrieval funnel is **cheap-and-broad first, expensive-and-precise second**:
@@ -381,6 +385,10 @@ allowed to contain — hence a fictional handbook generated from committed code.
 | `citation_presence` | Do answers carry `[source: ...]` markers? |
 | `faithfulness` (Ragas) | Fraction of answer claims supported by retrieved context |
 | `faithfulness_coverage` | Fraction of cases the judge scored successfully |
+| `decline_rate` | Unanswerable questions declined by the gate **or** the model (must be 1.0) |
+| `answer_rate` | Answerable questions that got a complete answer |
+| `recovery_rate` | Of answerable questions the gate refused on the first pass, how many the rewrite rescued |
+| `rewrite_rate`, `avg_steps`, `rewrite_tokens` | How often the rewrite runs, and what it costs |
 
 Faithfulness needs a judge model. Set `JUDGE_BASE_URL`, `JUDGE_MODEL`, and
 `JUDGE_API_KEY` in `.env`. A 70B-class judge is required — smaller models fail
@@ -715,9 +723,45 @@ problem taught:
 - **"Tracing on" isn't "traces arriving".** The server's traces were going to a
   separate LangSmith project the whole time. A foreground test that printed the
   upload result proved the key worked before anything was changed.
+- **An agentic rewrite loop, and why its gain is small on purpose.** On a 30-question
+  set phrased in everyday words (`evaluation/golden_hard.yaml`), the gate refused 7
+  answerable questions. A rewrite route (one try, a small model, JSON validated
+  against a schema, every failure falling back to a refusal) rescued at most 1 of
+  7, and 0 in the confirmation run: the rephrasings vary between runs, and so
+  does the evidence they bring in. It never let an unanswerable question through
+  (`decline_rate` 1.0 in every run). Three measurements explain the ceiling:
+  - *Recall wasn't the problem:* the right page was already in the candidate pool
+    in 7 of 7 cases, and the rewrite added it in 3.
+  - *Scoring was:* the reranker scored the right page 6–10 points lower against the
+    everyday question than against a rephrasing. The gate scores the original
+    question on purpose; replaying a relaxed gate showed why. An "equivalence"
+    guard based on embedding similarity is backwards (good rewrites change the
+    words, so they look less similar), and even a faithful rewrite of an
+    unanswerable question cleared the threshold. The rule stayed.
+  - *A bigger small reranker didn't help:* MiniLM-L-12 and two Jina rerankers,
+    compared at equal safety on 77 questions, saved at most 1 false refusal at
+    twice the latency.
+  The rewrite floor is −7.0, set from the largest lift any rewrite produced
+  (+1.81). Confirmed: 4 rewrites on the hard set instead of 9, none on the
+  40-question benchmark, safety unchanged. It stays on as a cheap, guarded
+  experiment; its benefit on this corpus is within run-to-run noise.
+- **The model in the spec had been retired.** `llama-3.1-8b-instant` was shut down
+  on Groq's free tier months before the rewrite was built; the first live call
+  returned 404 and the fallback turned it into an ordinary refusal. Its
+  replacement, `gpt-oss-20b`, is a reasoning model, so its token cap had to leave
+  room for reasoning — the same lesson as the cut-off answers.
+- **A rate limit crashed an evaluation run.** Groq's free tier allows 8,000 tokens
+  per minute; a burst of answers exceeded it and one failed call aborted the run.
+  An unreachable answering model now produces a clear "busy, try again" refusal
+  with its own reason, the evaluation runner waits and retries, and CI fails if
+  any case was never answered.
 
 ## Changelog
 
+- **Unreleased** — Query-rewrite route for near-miss questions (one try, schema-
+  validated, scored against the original question), measured on a new hard set;
+  clear refusals when the answering model is unavailable; `decline_rate` as a CI
+  gate.
 - **v1.3** — Production observability: LangSmith tracing with channel, build and
   synthetic-traffic labels; a 40-question live benchmark and a metrics table read
   from production traces. Fixes found by that measurement: citation-format

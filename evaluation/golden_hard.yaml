@@ -1,0 +1,71 @@
+# Hard set for the demo corpus (NIST AI RMF 1.0, demo/corpus.pdf).
+# Purpose: measure whether an agentic query-rewrite loop is worth adding.
+# Answerable questions are phrased the way a non-specialist would ask, with as
+# little of the document's vocabulary as possible, so retrieval has to bridge the gap.
+# Unanswerable questions sound plausible for an AI-risk document but it doesn't
+# answer them. expected_pages are PDF page numbers, checked against the text.
+# 3 Dec 2026: pages 22, 40 and 42 added to four cases after reading the answers:
+# they were correct and cited those pages; the first key was too narrow.
+version: 1
+cases:
+  - {id: h-too-risky, answerable: true, expected_pages: [13], category: hard-paraphrase,
+     question: "When is an AI project so dangerous that a company should stop working on it?"}
+  - {id: h-shut-down, answerable: true, expected_pages: [37], category: hard-paraphrase,
+     question: "If an AI tool starts acting differently from what it was meant to do, can someone switch it off?"}
+  - {id: h-after-launch, answerable: true, expected_pages: [38], category: hard-paraphrase,
+     question: "What should be ready in case something goes wrong with an AI tool after it goes live?"}
+  - {id: h-cant-measure, answerable: true, expected_pages: [10], category: hard-paraphrase,
+     question: "If we have no way to put a number on a danger, does that mean it's small?"}
+  - {id: h-vendors, answerable: true, expected_pages: [10, 29, 37], category: hard-paraphrase,
+     question: "Should we worry about AI parts we buy from other companies?"}
+  - {id: h-staff, answerable: true, expected_pages: [28], category: hard-paraphrase,
+     question: "Do employees need to be taught anything about the dangers of AI?"}
+  - {id: h-mixed-team, answerable: true, expected_pages: [28], category: hard-paraphrase,
+     question: "Does it matter who sits on the team that looks after AI dangers?"}
+  - {id: h-explain-vs-accuracy, answerable: true, expected_pages: [17], category: hard-paraphrase,
+     question: "Can making a model easier to understand cost us some of its correctness?"}
+  - {id: h-unintended-bias, answerable: true, expected_pages: [22, 23], category: hard-paraphrase,
+     question: "Can an AI system be unfair even when nobody meant it to be?"}
+  - {id: h-non-users, answerable: true, expected_pages: [42], category: hard-paraphrase,
+     question: "Does the framework care about people who are affected by AI decisions but never use the system themselves?"}
+  - {id: h-test-data, answerable: true, expected_pages: [19], category: hard-paraphrase,
+     question: "Is it enough for a model to score well on the data we tested it with?"}
+  - {id: h-who-decides-ok, answerable: true, expected_pages: [12], category: hard-paraphrase,
+     question: "Who decides how much danger from AI is acceptable?"}
+  - {id: h-gets-worse, answerable: true, expected_pages: [43], category: hard-paraphrase,
+     question: "Why might an AI system get worse over time even if nobody changes its code?"}
+  - {id: h-low-danger, answerable: true, expected_pages: [13], category: hard-paraphrase,
+     question: "Can a company spend less effort on AI uses that seem harmless?"}
+  - {id: h-listen, answerable: true, expected_pages: [33, 42, 46], category: hard-paraphrase,
+     question: "Should organizations listen to what people say about how their AI affects them?"}
+  - {id: h-same-for-all, answerable: true, expected_pages: [7, 38, 39], category: hard-paraphrase,
+     question: "Do all organizations have to follow the framework in exactly the same way?"}
+  - {id: h-checks-ongoing, answerable: true, expected_pages: [34, 40, 41], category: hard-paraphrase,
+     question: "Is checking an AI system a one-time job before release?"}
+  - {id: h-boss-role, answerable: true, expected_pages: [28, 42], category: hard-paraphrase,
+     question: "What role do the people at the very top of a company play?"}
+  - {id: h-reuse-models, answerable: true, expected_pages: [11, 43], category: hard-paraphrase,
+     question: "Are there special worries when building on top of models someone else already trained?"}
+  - {id: h-privacy-vs-fair, answerable: true, expected_pages: [17, 22], category: hard-paraphrase,
+     question: "Can protecting people's data clash with making a system fair or accurate?"}
+  # Unanswerable, though they sound like they belong in an AI-risk document
+  - {id: hu-cloud, answerable: false, category: unanswerable-adjacent,
+     question: "Which cloud provider does NIST recommend for hosting AI models?"}
+  - {id: hu-accuracy-pct, answerable: false, category: unanswerable-adjacent,
+     question: "What accuracy percentage must a medical AI system reach before release?"}
+  - {id: hu-team-size, answerable: false, category: unanswerable-adjacent,
+     question: "How many people should an AI governance team have?"}
+  - {id: hu-budget, answerable: false, category: unanswerable-adjacent,
+     question: "What share of the IT budget should go to AI risk management?"}
+  - {id: hu-v2, answerable: false, category: unanswerable-adjacent,
+     question: "What changed in version 2.0 of the AI RMF?"}
+  - {id: hu-vendors-rank, answerable: false, category: unanswerable-adjacent,
+     question: "How does the framework rate OpenAI's models compared with Google's?"}
+  - {id: hu-law, answerable: false, category: unanswerable-adjacent,
+     question: "Which countries have made the AI RMF mandatory by law?"}
+  - {id: hu-retention, answerable: false, category: unanswerable-adjacent,
+     question: "For how many days must AI training data be kept before deletion?"}
+  - {id: hu-language, answerable: false, category: unanswerable-adjacent,
+     question: "Which programming language should be used to audit an AI model?"}
+  - {id: hu-certify, answerable: false, category: unanswerable-adjacent,
+     question: "How does a company get officially certified as AI RMF compliant?"}

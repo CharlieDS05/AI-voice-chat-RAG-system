@@ -21,6 +21,7 @@ from evaluation.run_eval import (
 # Thresholds are baselined on the CI fixture.
 THRESHOLDS = [
     ("refusal_accuracy", 1.0, True),  # deterministic: no slack
+    ("decline_rate", 1.0, True),  # safety: gate + model decline every unanswerable
     ("retrieval_hit_rate", 0.80, True),  # 4 of 5 answerable must hit
     ("citation_presence", 0.80, True),
     ("faithfulness", 0.75, True),  # margin below baseline for judge noise
@@ -55,6 +56,10 @@ def main() -> None:
         print(f"{metric:<24}{shown:>8}{minimum:>8}   {verdict}")
 
     print("=" * 56)
+    if scores.get("unavailable"):
+        # A case the model never answered was not evaluated: don't pass on a partial run
+        print(f"{scores['unavailable']} case(s) never reached the answer model (after retries).")
+        failed = True
     if failed:
         print("❌ Quality gate FAILED — build must not merge.")
         sys.exit(1)

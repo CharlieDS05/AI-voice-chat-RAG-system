@@ -7,7 +7,7 @@ This is the single source of truth for the local-vs-hosted LLM switch.
 import os
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # Finished answers used at most 439. It is a ceiling, not a cost: answers that
     # finish early use (and are billed for) only what they need.
     max_answer_tokens: int = 2048
+    # Per attempt; the SDK may retry twice (it honours rate-limit waits)
+    answer_timeout_s: float = Field(default=30.0, gt=0, le=120)
     prompt_file: str = "prompts/rag_system.yaml"
 
     # Answerability gate
@@ -76,6 +78,31 @@ class Settings(BaseSettings):
     refusal_message: str = (
         "I don't have enough information in the provided documents to answer that."
     )
+    # Shown when the answering model can't be reached (rate limit, timeout, outage).
+    # It's a refusal with its own reason, so metrics never count it as a content one.
+    unavailable_message: str = (
+        "The answering service is busy right now. Please try again in a minute."
+    )
+
+    # Query rewrite (feature 1): one retry for near-miss questions.
+    # Between rewrite_floor and refusal_threshold, a small model rephrases the
+    # question; retrieval runs again and the gate re-scores against the ORIGINAL
+    # question. Floor from measurement (4-9 Dec 2026): the largest score lift any
+    # rewrite produced was +1.81 (-6.44 -> -4.63), so questions starting below
+    # about -6.8 cannot be rescued; -7.0 adds a margin. Same rescues as -10.5,
+    # less than half the rewrites (hard set 9 -> 4, benchmark 3 -> 0).
+    rewrite_enabled: bool = True
+    rewrite_floor: float = -7.0
+    # Hosted only; local runs use ollama_model. llama-3.1-8b-instant was shut down
+    # on Groq's free/dev tiers on 16 Aug 2026; Groq's named replacement is gpt-oss-20b.
+    rewrite_model: str = "openai/gpt-oss-20b"
+    # gpt-oss is a reasoning model: hidden reasoning shares max_tokens with the JSON
+    # (the lesson from MAX_ANSWER_TOKENS). Low effort keeps it fast and short.
+    rewrite_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    rewrite_max_variants: int = Field(default=3, ge=1, le=3)
+    rewrite_max_tokens: int = Field(default=1024, ge=32, le=2048)
+    rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
+    rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
     # Voice
     whisper_model: str = "mlx-community/whisper-base-mlx"
@@ -115,6 +142,17 @@ class Settings(BaseSettings):
     langsmith_api_key: str = Field(default="", repr=False)
     langsmith_project: str = "rag-dev"  # the server uses its own project
     app_version: str = "dev"  # the server sets this to the image's git commit
+
+    @model_validator(mode="after")
+    def _rewrite_floor_below_threshold(self):
+        # A floor at or above the threshold would make the rewrite band empty or
+        # inverted; fail at startup instead of silently never rewriting.
+        if self.rewrite_floor >= self.refusal_threshold:
+            raise ValueError(
+                f"REWRITE_FLOOR ({self.rewrite_floor}) must be below "
+                f"REFUSAL_THRESHOLD ({self.refusal_threshold})"
+            )
+        return self
 
     @property
     def tracing_enabled(self) -> bool:
