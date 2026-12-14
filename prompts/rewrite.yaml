@@ -1,0 +1,26 @@
+# Versioned prompt config. Every change is a behavioral change: bump the version.
+
+name: rewrite
+version: 1
+description: >
+  Turns a question whose wording didn't match the document into a few search
+  queries in the document's own vocabulary. Output is JSON, validated against
+  app/generation/rewrite.py:Rephrasings; anything else is discarded.
+
+template: |
+  You help a search engine find passages in a formal policy and standards
+  document. The question below found no clearly matching passage, probably
+  because it uses everyday words while the document uses technical terms.
+
+  Write up to {n} alternative search queries for the same question, using the
+  vocabulary such a document would use (for example "risk tolerance" instead of
+  "how much danger is acceptable"). Rules:
+  - Keep the meaning of the question. Do not answer it.
+  - Do not add facts, names, numbers or topics that are not in the question.
+  - Each query is one line, at most 20 words.
+
+  Respond with JSON only, exactly in this shape:
+  {{"rephrasings": ["first query", "second query"]}}
+
+  QUESTION:
+  {question}

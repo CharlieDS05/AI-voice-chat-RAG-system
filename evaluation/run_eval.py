@@ -34,6 +34,7 @@ import yaml
 from app.config import settings
 from app.graph import make_graph
 from app.retrieval.bm25 import build_bm25_index
+from evaluation.live_metrics import outcome
 
 try:
     import langchain_community.chat_models.vertexai  # noqa: F401
@@ -60,43 +61,135 @@ def load_golden(path: str = "evaluation/golden.yaml") -> list[dict]:
 
 
 # Runs the RAG graph on each case and collects the results for metric computation.
+# When the answering model is unavailable (e.g. Groq's free tier allows 8,000
+# tokens per minute), wait for the window to reset and run the case again.
+UNAVAILABLE_RETRIES = 3
+RETRY_WAIT_S = 20
+
+
 def run_system(cases: list[dict]) -> list[dict]:
     """Invoke the graph once per case; collect everything metrics need."""
     graph = make_graph(build_bm25_index())
     records = []
     for case in cases:
-        state = graph.invoke({"question": case["question"]})
+        for attempt in range(UNAVAILABLE_RETRIES + 1):
+            started = time.perf_counter()
+            state = graph.invoke({"question": case["question"]})
+            seconds = time.perf_counter() - started
+            if state.get("refusal_reason") != "model_unavailable":
+                break
+            if attempt < UNAVAILABLE_RETRIES:
+                print(f"  {case['id']}: answer model unavailable, retrying in {RETRY_WAIT_S} s")
+                time.sleep(RETRY_WAIT_S)
+        attempts = state.get("attempts", 0)
         records.append(
             {
                 **case,
                 "answer": state["answer"],
                 "refused": state["refused"],
+                "outcome": outcome(state["refused"], state["answer"]),
+                "top_score": state.get("top_score"),
+                "first_top_score": state.get("first_top_score", state.get("top_score")),
+                "attempts": attempts,
+                "rephrasings": state.get("rephrasings", []),
+                "refusal_reason": state.get("refusal_reason"),
+                "rewrite_tokens": state.get("rewrite_tokens", 0),
+                # graph nodes run: retrieve + (rewrite + retrieve_rewrites) + generate/refuse
+                "steps": 2 + attempts + (1 if state.get("rephrasings") else 0),
+                "seconds": round(seconds, 2),
                 "retrieved_pages": [s["page"] for s in state["sources"]],
                 "contexts": [f"[source: {s['source']}, p.{s['page']}]" for s in state["sources"]],
                 "docs_text": [d.page_content for d in state.get("docs", [])],
             }
         )
-        print(f"  ran: {case['id']:<28} refused={state['refused']}")
+        pages = sorted({s["page"] for s in state["sources"]})
+        hit = any(p in pages for p in case.get("expected_pages", []))
+        rec = records[-1]
+        lift = f" (first {rec['first_top_score']:+.2f}, rewritten)" if attempts else ""
+        print(
+            f"  ran: {case['id']:<28} {rec['outcome']:<9} "
+            f"top_score={state.get('top_score', float('nan')):+6.2f}{lift}  pages={pages}"
+            + (f"  hit={hit}" if case["answerable"] and rec["outcome"] == "answered" else "")
+        )
     return records
 
 
+def _declined(r: dict) -> bool:
+    """Declined by EITHER layer: the score gate, or the model's own refusal sentence.
+
+    Records from before outcomes existed fall back to the gate's flag alone.
+    """
+    if "outcome" in r:
+        return r["outcome"] in ("gate", "declined")
+    return r["refused"]
+
+
 def deterministic_metrics(records: list[dict]) -> dict:
-    answerable = [r for r in records if r["answerable"]]
-    unanswerable = [r for r in records if not r["answerable"]]
+    # Cases the model never answered (still unavailable after retries) say nothing
+    # about quality: leave them out of the rates; agentic_metrics reports the count.
+    usable = [r for r in records if r.get("outcome") != "unavailable"]
+    answerable = [r for r in usable if r["answerable"]]
+    unanswerable = [r for r in usable if not r["answerable"]]
 
     hits = [
         any(p in r["retrieved_pages"] for p in r["expected_pages"])
         for r in answerable
         if not r["refused"]
     ]
-    refusal_ok = [r["refused"] for r in unanswerable] + [not r["refused"] for r in answerable]
-    cited = [bool(CITATION_RE.search(r["answer"])) for r in answerable if not r["refused"]]
+    # Both refusal layers count: an unanswerable question declined by the model is
+    # a correct refusal, and an answerable one declined by the model is a false one.
+    refusal_ok = [_declined(r) for r in unanswerable] + [not _declined(r) for r in answerable]
+    cited = [bool(CITATION_RE.search(r["answer"])) for r in answerable if not _declined(r)]
 
-    return {
+    scores = {
         "retrieval_hit_rate": sum(hits) / len(hits) if hits else 0.0,
         "refusal_accuracy": sum(refusal_ok) / len(refusal_ok),
         "citation_presence": sum(cited) / len(cited) if cited else 0.0,
-        "false_refusals": sum(r["refused"] for r in answerable),
+        "false_refusals": sum(_declined(r) for r in answerable),
+    }
+    scores.update(agentic_metrics(records))
+    return scores
+
+
+def _share(flags: list[bool]) -> float | None:
+    return round(sum(flags) / len(flags), 3) if flags else None
+
+
+def agentic_metrics(records: list[dict]) -> dict:
+    """Both refusal layers, and what the rewrite route costs and recovers.
+
+    - decline_rate:   unanswerable questions declined by the gate OR the model.
+                      The safety metric: must stay 1.0.
+    - answer_rate:    answerable questions that got a complete answer (not refused,
+                      not declined by the model, not cut off)
+    - recovery_rate:  answerable questions whose FIRST-pass score was below the
+                      threshold (refused without a rewrite) that ended up answered
+    - rewrite_rate:   share of all questions that took the rewrite route
+    - avg_steps:      graph nodes per question (2 direct, 3-4 with a rewrite)
+    - rewrite_tokens: total billed tokens of all rewrite calls (the added cost)
+    """
+    if not records or "outcome" not in records[0]:
+        return {}
+    unavailable = sum(r["outcome"] == "unavailable" for r in records)
+    records = [r for r in records if r["outcome"] != "unavailable"]
+    if not records:
+        return {"unavailable": unavailable}
+    answerable = [r for r in records if r["answerable"]]
+    unanswerable = [r for r in records if not r["answerable"]]
+    first_pass_refused = [
+        r for r in answerable if r["first_top_score"] < settings.refusal_threshold
+    ]
+    return {
+        "decline_rate": _share([r["outcome"] in ("gate", "declined") for r in unanswerable]),
+        "answer_rate": _share([r["outcome"] == "answered" for r in answerable]),
+        "recovery_rate": _share([r["outcome"] == "answered" for r in first_pass_refused]),
+        "recovered": sum(r["outcome"] == "answered" for r in first_pass_refused),
+        "first_pass_refusals": len(first_pass_refused),
+        "rewrite_rate": _share([r["attempts"] == 1 for r in records]),
+        "avg_steps": round(sum(r["steps"] for r in records) / len(records), 2),
+        "rewrite_tokens": sum(r["rewrite_tokens"] for r in records),
+        "avg_seconds": round(sum(r["seconds"] for r in records) / len(records), 2),
+        "unavailable": unavailable,
     }
 
 
@@ -170,6 +263,7 @@ def main() -> None:
         print("\nJudging faithfulness with Ragas...")
         scores.update(ragas_faithfulness(records))
 
+    scores["rewrite_enabled"] = settings.rewrite_enabled
     scores["eval_seconds"] = round(time.time() - start, 1)
 
     print("\n" + "=" * 50)

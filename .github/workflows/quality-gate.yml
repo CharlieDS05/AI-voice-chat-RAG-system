@@ -7,7 +7,11 @@ on:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    # A normal run takes minutes; never let a stuck call hold a runner for 6 hours
+    timeout-minutes: 25
     env:
+      # Print each case as it runs (Python buffers output when there's no terminal)
+      PYTHONUNBUFFERED: "1"
       # Generation runs hosted in CI (no Ollama on GitHub runners);
       # the provider switch makes this a pure configuration decision.
       LLM_PROVIDER: hosted
@@ -19,9 +23,9 @@ jobs:
       JUDGE_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5  # v5/v6 run on Node 24 (Node 20 is deprecated)
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip

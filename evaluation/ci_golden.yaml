@@ -43,3 +43,34 @@ cases:
     question: "What does the handbook say about the CEO's salary?"
     answerable: false
     category: unanswerable-adjacent
+
+  # --- Agentic cases (added 14 Dec 2026), measured on this corpus first ---
+  # First-pass scores come from retrieval + reranker only (no language model),
+  # so the route these take is deterministic.
+
+  # Land in the rewrite band (-7.0 <= score < -5.0): CI exercises the rewrite
+  # route every run, and they must still be declined. On a 3-chunk corpus the
+  # rewrite can't bring in new evidence, so the outcome is deterministic too.
+  - id: ci-rewrite-grinder
+    question: "What grinder do the baristas use?"
+    answerable: false
+    category: rewrite-route
+    expect_route: rewrite  # first pass -6.61
+
+  - id: ci-rewrite-training-cost
+    question: "Does the training program cost anything?"
+    answerable: false
+    category: rewrite-route
+    expect_route: rewrite  # first pass -5.45
+
+  # Pass the gate on vocabulary alone (score above -5.0) though the handbook
+  # doesn't answer them: only the model's own decline keeps them out.
+  - id: ci-decline-employees
+    question: "How many employees work at Aurora?"
+    answerable: false
+    category: model-decline  # first pass +1.15
+
+  - id: ci-decline-decaf
+    question: "Does Aurora sell decaf coffee?"
+    answerable: false
+    category: model-decline  # first pass +0.94
