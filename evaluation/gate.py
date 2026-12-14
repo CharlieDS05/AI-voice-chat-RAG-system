@@ -29,6 +29,17 @@ THRESHOLDS = [
 ]
 
 
+def route_misses(records: list[dict]) -> list[str]:
+    """Cases marked expect_route: rewrite that did NOT take the rewrite route.
+
+    Their first-pass score is deterministic, so a miss means the route stopped
+    triggering (a changed floor, threshold, retriever or reranker), not noise.
+    """
+    return [
+        r["id"] for r in records if r.get("expect_route") == "rewrite" and not r.get("attempts")
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--golden", default="evaluation/ci_golden.yaml")
@@ -55,6 +66,12 @@ def main() -> None:
         shown = f"{value:.3f}" if isinstance(value, float) else str(value)
         print(f"{metric:<24}{shown:>8}{minimum:>8}   {verdict}")
 
+    expected = [r for r in records if r.get("expect_route") == "rewrite"]
+    misses = route_misses(records)
+    print(f"rewrite route exercised: {len(expected) - len(misses)}/{len(expected)} expected cases")
+    if misses or not expected:
+        print(f"  did not take the rewrite route: {', '.join(misses) or 'no such cases'}")
+        failed = True
     print("=" * 56)
     if scores.get("unavailable"):
         # A case the model never answered was not evaluated: don't pass on a partial run

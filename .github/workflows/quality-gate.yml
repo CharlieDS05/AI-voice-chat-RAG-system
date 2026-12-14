@@ -23,9 +23,9 @@ jobs:
       JUDGE_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5  # v5/v6 run on Node 24 (Node 20 is deprecated)
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip

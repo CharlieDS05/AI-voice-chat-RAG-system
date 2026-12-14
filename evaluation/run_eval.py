@@ -114,6 +114,16 @@ def run_system(cases: list[dict]) -> list[dict]:
     return records
 
 
+def _declined(r: dict) -> bool:
+    """Declined by EITHER layer: the score gate, or the model's own refusal sentence.
+
+    Records from before outcomes existed fall back to the gate's flag alone.
+    """
+    if "outcome" in r:
+        return r["outcome"] in ("gate", "declined")
+    return r["refused"]
+
+
 def deterministic_metrics(records: list[dict]) -> dict:
     # Cases the model never answered (still unavailable after retries) say nothing
     # about quality: leave them out of the rates; agentic_metrics reports the count.
@@ -126,14 +136,16 @@ def deterministic_metrics(records: list[dict]) -> dict:
         for r in answerable
         if not r["refused"]
     ]
-    refusal_ok = [r["refused"] for r in unanswerable] + [not r["refused"] for r in answerable]
-    cited = [bool(CITATION_RE.search(r["answer"])) for r in answerable if not r["refused"]]
+    # Both refusal layers count: an unanswerable question declined by the model is
+    # a correct refusal, and an answerable one declined by the model is a false one.
+    refusal_ok = [_declined(r) for r in unanswerable] + [not _declined(r) for r in answerable]
+    cited = [bool(CITATION_RE.search(r["answer"])) for r in answerable if not _declined(r)]
 
     scores = {
         "retrieval_hit_rate": sum(hits) / len(hits) if hits else 0.0,
         "refusal_accuracy": sum(refusal_ok) / len(refusal_ok),
         "citation_presence": sum(cited) / len(cited) if cited else 0.0,
-        "false_refusals": sum(r["refused"] for r in answerable),
+        "false_refusals": sum(_declined(r) for r in answerable),
     }
     scores.update(agentic_metrics(records))
     return scores

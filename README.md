@@ -380,8 +380,8 @@ allowed to contain — hence a fictional handbook generated from committed code.
 | Metric | What it measures |
 |---|---|
 | `retrieval_hit_rate` | Did retrieval surface at least one expected page? |
-| `refusal_accuracy` | Refused the unanswerable *and* answered the answerable |
-| `false_refusals` | Answerable questions incorrectly declined |
+| `refusal_accuracy` | Refused the unanswerable *and* answered the answerable (a refusal by the gate or by the model both count) |
+| `false_refusals` | Answerable questions incorrectly declined, by either layer |
 | `citation_presence` | Do answers carry `[source: ...]` markers? |
 | `faithfulness` (Ragas) | Fraction of answer claims supported by retrieved context |
 | `faithfulness_coverage` | Fraction of cases the judge scored successfully |
@@ -457,6 +457,12 @@ CHROMA_DIR=chroma_ci_db python -m evaluation.gate
 `.github/workflows/quality-gate.yml` runs on every pull request, cheapest checks
 first: **lint → unit tests → quality gate**. A failing metric fails the build and
 blocks the merge.
+
+Besides the thresholds, the gate requires `decline_rate` = 1.0 and checks that
+the cases marked `expect_route: rewrite` actually took the rewrite route. The CI
+set includes unanswerable questions that land in the rewrite band and ones that
+pass the score gate on vocabulary alone, so every pull request tests both
+refusal layers, not just the first.
 
 CI uses hosted generation (there is no Ollama on GitHub runners) via the provider
 switch. Set a repository secret named `GROQ_API_KEY` under
