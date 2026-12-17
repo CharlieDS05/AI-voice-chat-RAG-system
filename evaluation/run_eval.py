@@ -5,12 +5,18 @@ Metrics:
     - retrieval_hit_rate : expected page present in retrieved chunks
     - refusal_accuracy   : refused unanswerables AND answered answerables
     - citation_presence  : answered responses contain [source: ...] markers
+    - part_coverage      : multi-page questions: share of their parts with a page
+                           among the retrieved chunks (cited_part_coverage: in the answer)
+  Per category (golden sets with a `category` field): a table of the above, so a
+  weak spot such as abbreviations can't hide inside an overall average.
   LLM-judged (slow; skip with: --no-ragas):
     - faithfulness (Ragas): fraction of answer claims supported by context
 
 Usage (from project root):
     python -m evaluation.run_eval
     python -m evaluation.run_eval --no-ragas
+    CHROMA_DIR=chroma_demo python -m evaluation.run_eval --no-ragas \
+        --golden evaluation/golden_robust.yaml
 """
 
 import argparse
@@ -51,13 +57,22 @@ except ModuleNotFoundError:
     sys.modules["langchain_community.chat_models.vertexai"] = _shim
 
 CITATION_RE = re.compile(r"[\[\(]source:.*?[\]\)]")
+# The page number inside a citation such as [source: corpus.pdf, p.42]
+CITED_PAGE_RE = re.compile(r"[\[\(]source:[^\]\)]*?p\.\s*(\d+)", re.IGNORECASE)
 
 
 # Loads the golden dataset from evaluation/golden.yaml, runs the RAG graph on each case,
 # and computes metrics.
 def load_golden(path: str = "evaluation/golden.yaml") -> list[dict]:
+    """Load the cases. A multi-page case lists `parts` (the pages of each part of the
+    question); its expected_pages are all of those pages, so every existing metric
+    treats it like any other case."""
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    return data["cases"]
+    cases = data["cases"]
+    for case in cases:
+        if case.get("parts") and "expected_pages" not in case:
+            case["expected_pages"] = sorted({p for part in case["parts"] for p in part})
+    return cases
 
 
 # Runs the RAG graph on each case and collects the results for metric computation.
@@ -148,6 +163,7 @@ def deterministic_metrics(records: list[dict]) -> dict:
         "false_refusals": sum(_declined(r) for r in answerable),
     }
     scores.update(agentic_metrics(records))
+    scores.update(part_coverage(records))
     return scores
 
 
@@ -191,6 +207,78 @@ def agentic_metrics(records: list[dict]) -> dict:
         "avg_seconds": round(sum(r["seconds"] for r in records) / len(records), 2),
         "unavailable": unavailable,
     }
+
+
+def cited_pages(answer: str) -> set[int]:
+    """Page numbers the answer cites, e.g. {42, 7} for "... [source: x.pdf, p.42] ..."."""
+    return {int(page) for page in CITED_PAGE_RE.findall(answer or "")}
+
+
+def _parts_covered(parts: list[list[int]], pages: set[int]) -> float:
+    return sum(any(p in pages for p in part) for part in parts) / len(parts)
+
+
+def part_coverage(records: list[dict]) -> dict:
+    """For answered multi-page questions: did the evidence, and the answer, cover
+    EVERY part? retrieval_hit_rate can't tell: one matching page counts as a hit.
+
+    - part_coverage:       share of parts with a page among the retrieved chunks
+    - cited_part_coverage: share of parts with a page cited in the answer
+    - all_parts_cited:     share of these questions whose answer cites every part
+    Refused questions are left out (answer_rate shows those).
+    """
+    multi = [r for r in records if r.get("parts") and r.get("outcome") == "answered"]
+    if not multi:
+        return {}
+    retrieved = [_parts_covered(r["parts"], set(r["retrieved_pages"])) for r in multi]
+    cited = [_parts_covered(r["parts"], cited_pages(r["answer"])) for r in multi]
+    return {
+        "part_coverage": round(sum(retrieved) / len(retrieved), 3),
+        "cited_part_coverage": round(sum(cited) / len(cited), 3),
+        "all_parts_cited": _share([c == 1.0 for c in cited]),
+        "multi_part_answered": len(multi),
+    }
+
+
+def category_breakdown(records: list[dict]) -> dict[str, dict]:
+    """The main metrics per category, for golden sets whose cases carry a category."""
+    usable = [r for r in records if r.get("outcome") != "unavailable"]
+    table = {}
+    for category in sorted({r.get("category") or "uncategorized" for r in usable}):
+        group = [r for r in usable if (r.get("category") or "uncategorized") == category]
+        answerable = [r for r in group if r["answerable"]]
+        unanswerable = [r for r in group if not r["answerable"]]
+        answered = [r for r in answerable if r["outcome"] == "answered"]
+        table[category] = {
+            "cases": len(group),
+            "answer_rate": _share([r["outcome"] == "answered" for r in answerable]),
+            "false_refusals": sum(_declined(r) for r in answerable) if answerable else None,
+            "decline_rate": _share([_declined(r) for r in unanswerable]),
+            "hit_rate": _share(
+                [any(p in r["retrieved_pages"] for p in r["expected_pages"]) for r in answered]
+            ),
+            "part_coverage": part_coverage(group).get("part_coverage"),
+            "rewritten": sum(r.get("attempts", 0) == 1 for r in group),
+        }
+    return table
+
+
+def format_breakdown(table: dict[str, dict]) -> str:
+    """The per-category table as text; '-' where a metric doesn't apply."""
+    columns = [
+        ("answer_rate", "answered"),
+        ("false_refusals", "false ref"),
+        ("decline_rate", "declined"),
+        ("hit_rate", "hit"),
+        ("part_coverage", "parts"),
+        ("rewritten", "rewritten"),
+    ]
+    header = f"{'category':<22}{'cases':>6}" + "".join(f"{title:>11}" for _, title in columns)
+    lines = [header, "-" * len(header)]
+    for category, row in table.items():
+        cells = "".join(f"{'-' if row[key] is None else row[key]:>11}" for key, _ in columns)
+        lines.append(f"{category:<22}{row['cases']:>6}{cells}")
+    return "\n".join(lines)
 
 
 # Calculates the faithfulness metric using Ragas, which requires an LLM judge.
@@ -272,10 +360,21 @@ def main() -> None:
     for key, value in scores.items():
         print(f"  {key:<22}: {value}")
 
+    categories = category_breakdown(records)
+    if len(categories) > 1:
+        print("\nBY CATEGORY (answered/declined/hit/parts are shares; '-' = not applicable)")
+        print(format_breakdown(categories))
+
     out = Path("evaluation/results")
     out.mkdir(exist_ok=True)
     report = out / f"eval_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    report.write_text(json.dumps({"scores": scores, "records": records}, indent=2, default=str))
+    report.write_text(
+        json.dumps(
+            {"scores": scores, "categories": categories, "records": records},
+            indent=2,
+            default=str,
+        )
+    )
     print(f"\nFull report: {report}")
 
 

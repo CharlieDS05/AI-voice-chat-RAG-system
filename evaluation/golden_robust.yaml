@@ -1,0 +1,146 @@
+# Robustness set for the demo corpus (NIST AI RMF 1.0, demo/corpus.pdf).
+# Purpose: show WHERE retrieval and the gate break, one category at a time, and give
+# the tool-using agent (feature 2) a fixed baseline to beat. Written 17 Dec 2026;
+# every expected page was checked against the PDF text (PDF page numbers, as cited).
+#
+# Categories (about 8 each, so one case moves its category by about 12%):
+#   vocab-mismatch       everyday wording of kinds the hard set lacks: a scenario,
+#                        a negation, slang, a "what happens if", a role
+#   multi-page           two parts answered on different pages. `parts` lists the
+#                        pages of each part; expected_pages is filled in from them
+#   synonym              one key word swapped for a synonym the document never uses
+#   abbreviation         the document's abbreviations (TEVV, PETs, SME), and the
+#                        reverse: a short form where the document spells it out (PII, LLM)
+#   ambiguous            more than one reasonable reading in the document. Rule A
+#                        (17 Dec 2026): an answer citing ANY reading's pages passes,
+#                        and a refusal counts as a false refusal
+#   unanswerable-related sounds like this document, but it does not answer it.
+#                        Different from the hard set's: these name things the document
+#                        mentions (a profile, a workshop, SP 1270) without describing them
+version: 1
+cases:
+  # ---- vocab-mismatch: answerable, everyday wording -------------------------------
+  - {id: r-vm-retire-tool, answerable: true, expected_pages: [28, 37], category: vocab-mismatch,
+     question: "Our team wants to switch off an old AI tool for good. Is there anything we should think about first?"}
+  - {id: r-vm-attackers, answerable: true, expected_pages: [20, 44], category: vocab-mismatch,
+     question: "What kinds of tricks can attackers use to mess with an AI model?"}
+  - {id: r-vm-zero-risk, answerable: true, expected_pages: [12], category: vocab-mismatch,
+     question: "Is it a bad idea to try to get rid of every single AI risk?"}
+  - {id: r-vm-startup, answerable: true, expected_pages: [7, 14], category: vocab-mismatch,
+     question: "We're a small startup. Does the framework say anything about companies our size?"}
+  - {id: r-vm-lab-vs-real, answerable: true, expected_pages: [11], category: vocab-mismatch,
+     question: "Our model did great in the lab. Can we expect the same once real customers use it?"}
+  - {id: r-vm-electricity, answerable: true, expected_pages: [13, 35, 44], category: vocab-mismatch,
+     question: "Does the framework care how much electricity it takes to build an AI?"}
+  - {id: r-vm-push-back, answerable: true, expected_pages: [20, 36, 38], category: vocab-mismatch,
+     question: "If someone thinks an AI decision about them was wrong, should they have a way to push back?"}
+  - {id: r-vm-beat-a-human, answerable: true, expected_pages: [11], category: vocab-mismatch,
+     question: "How do we know whether the AI is actually doing better than a person would?"}
+
+  # ---- multi-page: two parts on different pages -----------------------------------
+  - {id: r-mp-incidents-teams, answerable: true, category: multi-page,
+     parts: [[36, 38], [14, 15, 25, 28]],
+     question: "Which core function covers responding to AI incidents after deployment, and what does the framework say about who should be on AI risk teams?"}
+  - {id: r-mp-risk-tolerance, answerable: true, category: multi-page,
+     parts: [[9], [12]],
+     question: "How does the framework define risk, and does it tell organizations how much risk to accept?"}
+  - {id: r-mp-bias-privacy, answerable: true, category: multi-page,
+     parts: [[23], [17, 18, 22]],
+     question: "What are the three categories of AI bias, and how can privacy techniques affect fairness?"}
+  - {id: r-mp-third-party, answerable: true, category: multi-page,
+     parts: [[29], [37]],
+     question: "What do the GOVERN and MANAGE functions each require for AI from third parties?"}
+  - {id: r-mp-tevv-who, answerable: true, category: multi-page,
+     parts: [[14, 33, 40], [16, 41]],
+     question: "What does TEVV stand for, and should the people who build a model also be the ones who validate it?"}
+  - {id: r-mp-transparency-measure, answerable: true, category: multi-page,
+     parts: [[21, 22], [35]],
+     question: "How is transparency different from explainability, and which MEASURE subcategory examines transparency risks?"}
+  - {id: r-mp-profiles-playbook, answerable: true, category: multi-page,
+     parts: [[38, 39], [8, 26]],
+     question: "What is an AI RMF profile, and where can organizations find suggested actions for applying the framework?"}
+  - {id: r-mp-software-humans, answerable: true, category: multi-page,
+     parts: [[43, 44], [45, 46]],
+     question: "How do AI risks differ from ordinary software risks, and what problems come from humans working together with AI?"}
+
+  # ---- synonym: one key word the document never uses ------------------------------
+  - {id: r-syn-openness, answerable: true, expected_pages: [20, 22], category: synonym,
+     question: "What does the framework mean by the openness of an AI system?"}
+  - {id: r-syn-dependable, answerable: true, expected_pages: [18, 19], category: synonym,
+     question: "What makes an AI system dependable according to the framework?"}
+  - {id: r-syn-rank-hazards, answerable: true, expected_pages: [12, 13], category: synonym,
+     question: "How should organizations rank which AI hazards to deal with first?"}
+  - {id: r-syn-prejudice, answerable: true, expected_pages: [22, 23], category: synonym,
+     question: "What kinds of prejudice can creep into AI systems?"}
+  - {id: r-syn-confidential, answerable: true, expected_pages: [22], category: synonym,
+     question: "How should AI systems protect the confidentiality of people's personal details?"}
+  - {id: r-syn-pulled, answerable: true, expected_pages: [13, 28, 33, 37], category: synonym,
+     question: "When should an AI system be pulled from use?"}
+  - {id: r-syn-sturdy, answerable: true, expected_pages: [19, 20], category: synonym,
+     question: "How does the framework describe an AI system staying sturdy under unexpected conditions?"}
+  - {id: r-syn-mistakes, answerable: true, expected_pages: [29, 36, 38], category: synonym,
+     question: "How should AI mistakes be reported to the people they affect?"}
+
+  # ---- abbreviation: the document's short forms, and the reverse ------------------
+  - {id: r-ab-tevv-why, answerable: true, expected_pages: [14], category: abbreviation,
+     question: "Why should TEVV be done regularly throughout the AI lifecycle?"}
+  - {id: r-ab-full-name, answerable: true, expected_pages: [6, 7], category: abbreviation,
+     question: "What is the goal of the Artificial Intelligence Risk Management Framework?"}
+  - {id: r-ab-pets, answerable: true, expected_pages: [22], category: abbreviation,
+     question: "What are PETs and how do they help AI systems?"}
+  - {id: r-ab-pii, answerable: true, expected_pages: [13], category: abbreviation,
+     question: "Does training an AI on PII change how urgently its risks should be handled?"}
+  - {id: r-ab-ml-attacks, answerable: true, expected_pages: [44], category: abbreviation,
+     question: "Which ML attacks does the framework say existing guidance cannot handle?"}
+  - {id: r-ab-sme, answerable: true, expected_pages: [18, 41], category: abbreviation,
+     question: "What role do SMEs play in TEVV?"}
+  - {id: r-ab-oecd, answerable: true, expected_pages: [7, 14], category: abbreviation,
+     question: "How does the OECD define AI actors?"}
+  - {id: r-ab-llm, answerable: true, expected_pages: [39], category: abbreviation,
+     question: "Does the framework say anything about LLMs?"}
+
+  # ---- ambiguous: several readings; any reading's pages pass (rule A) -------------
+  # measurement: the MEASURE function (33-36), measurement challenges (10-11),
+  # measuring the framework's own effectiveness (24)
+  - {id: r-amb-measurement, answerable: true, expected_pages: [10, 11, 24, 33, 34, 35, 36],
+     category: ambiguous, question: "What does it say about measurement?"}
+  # actors: the definition (7), the audience (14-16), the actor descriptions (40-42)
+  - {id: r-amb-actors, answerable: true, expected_pages: [7, 14, 15, 16, 40, 41, 42],
+     category: ambiguous, question: "Who are the actors?"}
+  # bias: categories (22-23), MEASURE 2.11 (35), gaps in existing guidance (44),
+  # human-cognitive bias in human-AI teams (45)
+  - {id: r-amb-bias, answerable: true, expected_pages: [22, 23, 35, 44, 45],
+     category: ambiguous, question: "How is bias handled?"}
+  # monitoring: ongoing testing (19), real-time monitoring (20), periodic review (28),
+  # test before and during operation (33), MEASURE 2.4 (34), MANAGE 4.1 (38)
+  - {id: r-amb-monitoring, answerable: true, expected_pages: [19, 20, 28, 33, 34, 38],
+     category: ambiguous, question: "When should monitoring happen?"}
+  # "it": the framework (7, 47) or the Playbook (26)
+  - {id: r-amb-voluntary, answerable: true, expected_pages: [7, 26, 47],
+     category: ambiguous, question: "Is it voluntary?"}
+  # "it": the framework's formal review (3), the Playbook's comments (3), an
+  # organization's own risk management review (28), effectiveness checks (24)
+  - {id: r-amb-review, answerable: true, expected_pages: [3, 24, 28],
+     category: ambiguous, question: "How often is it reviewed?"}
+  # data: third-party data (10), training-data provenance (21), privacy (22),
+  # data quality and staleness (43)
+  - {id: r-amb-data, answerable: true, expected_pages: [10, 21, 22, 43],
+     category: ambiguous, question: "What about the data?"}
+
+  # ---- unanswerable-related: mentioned or nearby, but never answered --------------
+  - {id: r-ur-playbook-count, answerable: false, category: unanswerable-related,
+     question: "How many suggested actions does the AI RMF Playbook contain?"}
+  - {id: r-ur-hiring-profile, answerable: false, category: unanswerable-related,
+     question: "Which subcategories does the AI RMF hiring profile treat as top priority?"}
+  - {id: r-ur-workshop-dates, answerable: false, category: unanswerable-related,
+     question: "On which dates were the three AI RMF workshops held?"}
+  - {id: r-ur-sp1270, answerable: false, category: unanswerable-related,
+     question: "Which bias mitigation techniques does NIST Special Publication 1270 recommend?"}
+  - {id: r-ur-roadmap, answerable: false, category: unanswerable-related,
+     question: "Which research priorities are listed in the AI RMF Roadmap?"}
+  - {id: r-ur-csf-version, answerable: false, category: unanswerable-related,
+     question: "Which version of the NIST Cybersecurity Framework is the AI RMF mapped to?"}
+  - {id: r-ur-comment-count, answerable: false, category: unanswerable-related,
+     question: "How many public comments did NIST receive on the drafts of the AI RMF?"}
+  - {id: r-ur-fairness-tools, answerable: false, category: unanswerable-related,
+     question: "Which open-source tools does NIST recommend for measuring fairness?"}
