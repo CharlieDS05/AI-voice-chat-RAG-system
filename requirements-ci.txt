@@ -12,3 +12,6 @@ datasets>=3.0
 
 # Builds the synthetic CI handbook
 fpdf2>=2.7
+
+# MCP server tests (the server runs locally only; not in requirements-core)
+mcp>=2.3,<3
