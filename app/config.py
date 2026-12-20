@@ -104,6 +104,15 @@ class Settings(BaseSettings):
     rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
     rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
+    # Evidence-gathering agent (feature 2): read-only tools. These three shape what the
+    # tools return; the agent loop's own settings (model, limits) come with the loop.
+    agent_search_top_k: int = Field(default=4, ge=1, le=10)  # passages per search call
+    # Every agent turn re-sends all earlier tool results, and Groq's free tier allows
+    # 8,000 tokens per minute. With 300-character excerpts the largest prompt in the
+    # feasibility runs (17 Dec 2026, 4 tool calls) was about 2,800 tokens.
+    agent_snippet_chars: int = Field(default=300, ge=100, le=2000)
+    agent_page_max_chars: int = Field(default=4000, ge=500, le=8000)  # read_page cap
+
     # Voice
     whisper_model: str = "mlx-community/whisper-base-mlx"
     piper_voice: str = "models/voices/en_US-lessac-medium.onnx"
