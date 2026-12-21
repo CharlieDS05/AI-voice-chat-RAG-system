@@ -15,7 +15,7 @@ chunks that went into the evidence pool here.
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from langchain_core.documents import Document
@@ -33,11 +33,7 @@ class SearchArgs(BaseModel):
     """Search the documents for passages about a topic."""
 
     model_config = ConfigDict(extra="forbid")
-    query: str = Field(
-        min_length=3,
-        max_length=300,
-        description="What to look for, in the documents' own words if you can guess them",
-    )
+    query: str = Field(min_length=3, max_length=300, description="What to look for")
 
 
 class ReadPageArgs(BaseModel):
@@ -45,7 +41,7 @@ class ReadPageArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     source: str = Field(min_length=1, max_length=200, description="File name, e.g. corpus.pdf")
-    page: int = Field(ge=1, description="Page number as shown in search results")
+    page: int = Field(ge=1, description="Page number")
 
 
 class ListDocumentsArgs(BaseModel):
@@ -60,17 +56,12 @@ TOOL_ARGS: dict[str, type[BaseModel]] = {
     "list_documents": ListDocumentsArgs,
 }
 
+# Kept short on purpose: the agent re-sends these on every call (measured 20 Dec 2026:
+# the tool descriptions were the largest fixed part of each prompt).
 TOOL_DESCRIPTIONS = {
-    "search": (
-        "Search the documents. Returns the best-matching passages with chunk_id, source, "
-        "page, a relevance score and an excerpt. Search again with other wordings, or "
-        "once per part of a multi-part question."
-    ),
-    "read_page": (
-        "Read the full text of one page. Use it when a search result looks relevant "
-        "but its excerpt is incomplete."
-    ),
-    "list_documents": "List the available documents with their page counts.",
+    "search": "Search the documents. Returns passages: chunk_id, page, score, excerpt.",
+    "read_page": "Read the full text of one page.",
+    "list_documents": "List the documents and their page counts.",
 }
 
 
@@ -205,9 +196,17 @@ def format_page(chunks: list[Document], max_chars: int) -> dict:
 # --- The agent's per-question toolbox -----------------------------------------------
 
 
+def _fold(word: str) -> str:
+    """'risks' -> 'risk', so a plural doesn't make a search look new ('ss' kept: 'process')."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
 def normalize_query(query: str) -> str:
-    """Lowercase words only, so '"Risk  tiers"!' and 'risk tiers' count as one search."""
-    return " ".join(re.findall(r"[a-z0-9]+", query.lower()))
+    """The query's set of words, lowercased and with plurals folded, so a search that
+    only reorders, repeats or pluralizes earlier words counts as a repeat. Measured
+    20 Dec 2026: gpt-oss-20b spent 3 of 4 calls on 'PII training AI risks urgency',
+    'PII training AI risk urgency' and 'PII training AI risk urgency PII'."""
+    return " ".join(sorted({_fold(w) for w in re.findall(r"[a-z0-9]+", query.lower())}))
 
 
 @dataclass
@@ -242,20 +241,36 @@ _TOOL_TRACE = {
 class Toolbox:
     """The tools for ONE question. It checks every call against its schema, refuses
     to repeat a search or a page read, and collects every chunk it returned into
-    `pool`. The caller counts calls and enforces the limits."""
+    `pool`. The caller counts calls and enforces the limits.
+
+    The agent loop rebuilds a Toolbox on each turn from its graph state, passing back
+    the pool and what was already searched and read, so nothing is forgotten.
+    """
 
     def __init__(
         self,
         index: BM25Index,
         corpus: Corpus | None = None,
         retrieve_fn: RetrieveFn = retrieve,
+        pool: dict[str, Document] | None = None,
+        searched: Iterable[str] = (),
+        pages_read: Iterable[tuple[str, int]] = (),
     ):
         self.index = index
         self.corpus = corpus or Corpus(index.chunks)
         self.retrieve_fn = retrieve_fn
-        self.pool: dict[str, Document] = {}  # chunk_id -> chunk, in order found
-        self._searched: set[str] = set()
-        self._read: set[tuple[str, int]] = set()
+        self.pool: dict[str, Document] = dict(pool or {})  # chunk_id -> chunk, in order found
+        self._searched: set[str] = set(searched)
+        self._read: set[tuple[str, int]] = {(source, int(page)) for source, page in pages_read}
+
+    @property
+    def searched(self) -> list[str]:
+        """Normalized queries already run, for the graph state."""
+        return sorted(self._searched)
+
+    @property
+    def pages_read(self) -> list[tuple[str, int]]:
+        return sorted(self._read)
 
     def call(self, name: str, arguments: str | dict | None) -> ToolResult:
         """Run one tool call exactly as the model sent it. Never raises: a bad call

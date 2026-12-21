@@ -142,7 +142,9 @@ def test_search_with_no_results_says_so(box):
     assert result.new_chunks == []
 
 
-def test_new_chunks_lists_only_chunks_not_seen_before(box):
+def test_new_chunks_lists_only_chunks_not_seen_before(box, monkeypatch):
+    monkeypatch.setattr(settings, "agent_search_top_k", 4)
+
     def ids(result):
         return [c.metadata["chunk_id"] for c in result.new_chunks]
 
@@ -259,7 +261,19 @@ def test_traces_show_the_arguments_and_what_the_model_saw(box):
 
 
 def test_normalize_query():
-    assert normalize_query('  "Third-party"  AI risk?! ') == "third party ai risk"
+    assert normalize_query('  "Third-party"  AI risk?! ') == "ai party risk third"
+    assert normalize_query("business process") == "business process"  # 'ss' is kept
+
+
+def test_reordered_repeated_or_plural_words_count_as_the_same_search():
+    # the three searches gpt-oss-20b actually made in one question (20 Dec 2026)
+    seen = {
+        normalize_query("PII training AI risks urgency"),
+        normalize_query("PII training AI risk urgency"),
+        normalize_query("PII training AI risk urgency PII"),
+    }
+    assert len(seen) == 1
+    assert normalize_query("personally identifiable information") not in seen
 
 
 @pytest.mark.parametrize(

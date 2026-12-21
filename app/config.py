@@ -104,14 +104,38 @@ class Settings(BaseSettings):
     rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
     rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
-    # Evidence-gathering agent (feature 2): read-only tools. These three shape what the
-    # tools return; the agent loop's own settings (model, limits) come with the loop.
-    agent_search_top_k: int = Field(default=4, ge=1, le=10)  # passages per search call
-    # Every agent turn re-sends all earlier tool results, and Groq's free tier allows
-    # 8,000 tokens per minute. With 300-character excerpts the largest prompt in the
-    # feasibility runs (17 Dec 2026, 4 tool calls) was about 2,800 tokens.
-    agent_snippet_chars: int = Field(default=300, ge=100, le=2000)
-    agent_page_max_chars: int = Field(default=4000, ge=500, le=8000)  # read_page cap
+    # Evidence-gathering agent (feature 2): read-only tools. These shape what the tools
+    # return (to the agent and to MCP clients). Groq's free tier allows 8,000 tokens per
+    # minute and every agent call re-sends the conversation, so results are kept small:
+    # on 20 Dec 2026 a 5-call question with 4 x 300-character excerpts used 8,403 tokens.
+    agent_search_top_k: int = Field(default=3, ge=1, le=10)  # passages per search call
+    agent_snippet_chars: int = Field(default=200, ge=100, le=2000)
+    agent_page_max_chars: int = Field(default=2500, ge=500, le=8000)  # read_page cap
+    # Older tool results are re-sent shortened to ids, pages and this many characters:
+    # the model has already read them in full and only needs the ids for its DONE line.
+    agent_history_excerpt_chars: int = Field(default=60, ge=0, le=300)
+
+    # The evidence-gathering loop (feature 2, step 4). Hosted provider only.
+    # gpt-oss-20b, not the answer model: each Groq model has its own 8,000
+    # tokens-per-minute budget, so the search loop can't use up the answer's.
+    agent_model: str = "openai/gpt-oss-20b"
+    agent_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    # Spec: at most 6. Default 5 so a question can always afford its final model call
+    # (the DONE line): on 20 Dec 2026 a question that used all 6 calls had spent 6,262
+    # tokens and needed about 1,400 more to finish, over the cap below. 5 calls plus
+    # that final call measured about 6,200. The prompt tells the model this number.
+    agent_max_tool_calls: int = Field(default=5, ge=1, le=6)
+    # All loop calls of one question together, counting full prompts: Groq's prefix
+    # cache hit only 29% of prompt tokens on 20 Dec 2026 and missed a whole call, so it
+    # can't be relied on. Checked before each call against the projected next prompt,
+    # so only one reply can go over, by at most agent_call_max_tokens:
+    # 6,500 + 512 stays under Groq's 8,000 per minute.
+    agent_max_tokens: int = Field(default=6500, ge=1000, le=100_000)
+    agent_max_seconds: float = Field(default=30.0, gt=0, le=120)
+    # One reply, hidden reasoning included. Replies used 34-151 tokens (20 Dec 2026).
+    agent_call_max_tokens: int = Field(default=512, ge=128, le=4096)
+    agent_call_timeout_s: float = Field(default=10.0, gt=0, le=60)
+    agent_prompt_file: str = "prompts/agent.yaml"
 
     # Voice
     whisper_model: str = "mlx-community/whisper-base-mlx"
