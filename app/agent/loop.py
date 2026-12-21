@@ -10,7 +10,11 @@ evidence pool. The gate (step 5) then scores that pool against the user's origin
 question, and only chunks that pass can reach the answer step.
 
 Hard limits, per question (spec: a limit hit means a refusal, never a guess):
-  - AGENT_MAX_TOOL_CALLS tool calls (at most 6); asking for one more stops the loop
+  - AGENT_MAX_TOOL_CALLS tool calls (at most 6). Enforced by construction: once they
+    are spent, the final call is made with tool_choice="none", so the model can only
+    reply with its DONE line and the gate decides on the evidence found (decision of
+    21 Dec 2026: the model ignored a "no calls left" note and asked for more). A reply
+    that still carries tool calls, or more calls in one reply than are left, refuses.
   - AGENT_MAX_TOKENS tokens, checked BEFORE each call against the projected prompt
   - AGENT_MAX_SECONDS seconds; each call's timeout shrinks to the time left
 
@@ -226,12 +230,14 @@ def make_agent_graph(
         if projected_tokens(state, request_chars) > settings.agent_max_tokens:
             return {"stop_reason": "limit_tokens"}
 
+        # Budget spent: the model may still reply (DONE), but may not call a tool
+        spent = state["tool_calls"] >= settings.agent_max_tool_calls
         try:
             response = model_client().chat.completions.create(
                 model=settings.agent_model,
                 messages=request,
-                tools=tools,
-                tool_choice="auto",
+                tools=tools,  # still sent: same prompt prefix, so the cache can hit
+                tool_choice="none" if spent else "auto",
                 temperature=0,
                 max_tokens=settings.agent_call_max_tokens,
                 timeout=min(settings.agent_call_timeout_s, left),

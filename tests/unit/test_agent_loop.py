@@ -253,13 +253,22 @@ def test_cached_prompt_tokens_are_recorded_per_call():
 # --- the limits: each one stops the loop with its own reason ---------------------------
 
 
-def test_asking_for_a_seventh_tool_call_stops_the_loop():
-    turns = [reply(tool_call("search", {"query": f"incidents {i}"}, f"c{i}")) for i in range(7)]
-    model = ScriptedModel(*turns)
+def test_once_the_budget_is_spent_the_final_call_cannot_use_tools():
+    turns = [reply(tool_call("search", {"query": f"incidents {i}"}, f"c{i}")) for i in range(6)]
+    model = ScriptedModel(*turns, done("DONE corpus.pdf:p38:c111"))
     state = run(model)
+    assert [r["tool_choice"] for r in model.requests] == ["auto"] * 6 + ["none"]
+    assert state["stop_reason"] == "done"  # it ended with its DONE line, not a refusal
+    assert state["tool_calls"] == 6 and state["selected_ids"] == ["corpus.pdf:p38:c111"]
+
+
+def test_a_tool_call_despite_tool_choice_none_still_refuses():
+    turns = [reply(tool_call("search", {"query": f"incidents {i}"}, f"c{i}")) for i in range(7)]
+    model = ScriptedModel(*turns)  # the 7th reply ignores tool_choice="none"
+    state = run(model)
+    assert model.requests[6]["tool_choice"] == "none"
     assert state["stop_reason"] == "limit_tool_calls"
-    assert state["tool_calls"] == 6 and state["model_calls"] == 7
-    assert len(state["trajectory"]) == 6  # the seventh never ran
+    assert state["tool_calls"] == 6 and len(state["trajectory"]) == 6  # the 7th never ran
 
 
 def test_the_limit_also_applies_inside_one_reply_with_several_calls(monkeypatch):
