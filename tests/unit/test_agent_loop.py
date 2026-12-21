@@ -117,9 +117,28 @@ class Clock:
         return self.now
 
 
+def fake_rerank(query, docs, top_k=None):
+    """Every chunk passes: these tests are about the loop; test_agent_answer.py
+    covers what the gate does with the scores."""
+    return [(doc, 3.0) for doc in docs][:top_k]
+
+
+def fake_answer(question, docs, provider=None):
+    first = docs[0].metadata
+    return SimpleNamespace(
+        answer=f"An answer [source: {first['source']}, p.{first['page']}].",
+        sources=[{"source": d.metadata["source"], "page": d.metadata["page"]} for d in docs],
+    )
+
+
 def run(model, clock=None):
     graph = make_agent_graph(
-        FakeIndex(), client=model, clock=clock or Clock(), retrieve_fn=fake_retrieve
+        FakeIndex(),
+        client=model,
+        clock=clock or Clock(),
+        retrieve_fn=fake_retrieve,
+        rerank_fn=fake_rerank,
+        answer_fn=fake_answer,
     )
     return graph.invoke({"question": QUESTION})
 
@@ -460,10 +479,11 @@ def test_the_model_gets_the_shortened_history_but_the_state_keeps_everything():
 
 
 def test_routes():
+    # every way out of the loop goes through the gate, which decides what happens next
     assert route_after_agent({}) == "tools"
-    assert route_after_agent({"stop_reason": "done"}) == "__end__"
+    assert route_after_agent({"stop_reason": "done"}) == "gate"
     assert route_after_tools({}) == "agent"
-    assert route_after_tools({"stop_reason": "limit_tool_calls"}) == "__end__"
+    assert route_after_tools({"stop_reason": "limit_tool_calls"}) == "gate"
 
 
 def test_the_default_tool_budget_leaves_room_for_the_final_call():

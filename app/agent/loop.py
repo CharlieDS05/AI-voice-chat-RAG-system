@@ -1,13 +1,14 @@
-"""The evidence-gathering loop (feature 2, step 4).
+"""The agent's graph (feature 2): an evidence-gathering loop, then the gate.
 
-    start ──► agent ──► tools ──► agent ──► tools ──► ... ──► end
-                │                   │
-                └──── done, or a limit was hit ──────────────► end
+    start ─► agent ⇄ tools ─► gate ─► generate ─► check_citations ─► END
+                                 │                       │
+                                 └──────► refuse ◄───────┘
 
 The model decides HOW to search: which tool, which words, which page. It never
-writes the answer and never decides WHETHER to answer: the loop only fills an
-evidence pool. The gate (step 5) then scores that pool against the user's original
-question, and only chunks that pass can reach the answer step.
+decides WHETHER to answer: the loop only fills an evidence pool. The gate re-scores
+that pool against the user's ORIGINAL question, and only chunks that pass reach
+the answer step (app/agent/answer.py has the rules). The answer is written by the
+same step and prompt as the pipeline's, and may cite only pages it was shown.
 
 Hard limits, per question (spec: a limit hit means a refusal, never a guess):
   - AGENT_MAX_TOOL_CALLS tool calls (at most 6). Enforced by construction: once they
@@ -44,12 +45,15 @@ from langgraph.graph import END, START, StateGraph
 from openai import APIConnectionError, BadRequestError, InternalServerError, RateLimitError
 from pydantic import BaseModel, Field, ValidationError
 
+from app.agent.answer import choose_context, citations_outside
 from app.agent.tools import Corpus, RetrieveFn, Toolbox, tool_specs
 from app.config import settings
+from app.generation.answer import generate_answer
 from app.generation.llm import get_client
 from app.generation.prompts import load_prompt
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.pipeline import retrieve
+from app.retrieval.reranker import rerank
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +96,18 @@ class AgentState(TypedDict, total=False):
     stop_reason: StopReason
     selected_ids: list[str]  # the chunk ids the model's DONE line named (validated)
     trajectory: list[str]  # e.g. ['search("third-party risk")', "read_page(corpus.pdf, p.37)"]
+    # After the loop: the same keys the pipeline's graph returns, so the API, the UI
+    # and the evaluation read both graphs the same way
+    provider: str
+    top_score: float  # best score in the pool against the original question
+    docs: list[Document]  # the chunks shown to the answer step
+    scores: list[float]
+    answer: str
+    sources: list[dict]
+    refused: bool
+    # gate | limit_tool_calls | limit_tokens | limit_time | agent_error |
+    # model_unavailable | citation_outside_gate
+    refusal_reason: str
 
 
 class AgentSelection(BaseModel):
@@ -167,12 +183,34 @@ def compact_history(messages: list[dict]) -> list[dict]:
     ]
 
 
-def route_after_agent(state: AgentState) -> Literal["tools", "__end__"]:
-    return END if state.get("stop_reason") else "tools"
+def route_after_agent(state: AgentState) -> Literal["tools", "gate"]:
+    return "gate" if state.get("stop_reason") else "tools"
 
 
-def route_after_tools(state: AgentState) -> Literal["agent", "__end__"]:
-    return END if state.get("stop_reason") else "agent"
+def route_after_tools(state: AgentState) -> Literal["agent", "gate"]:
+    return "gate" if state.get("stop_reason") else "agent"
+
+
+def route_after_gate(state: AgentState) -> Literal["generate", "refuse"]:
+    return "generate" if state.get("docs") else "refuse"
+
+
+def route_after_check(state: AgentState) -> Literal["refuse", "__end__"]:
+    return "refuse" if state.get("refusal_reason") else END
+
+
+# Loop endings that refuse before any scoring, and the message each one shows
+LOOP_REFUSALS = {"limit_tool_calls", "limit_tokens", "limit_time", "agent_error"}
+
+
+def _refusal(reason: str) -> AgentState:
+    if reason == "model_unavailable":
+        message = settings.unavailable_message
+    elif reason in LOOP_REFUSALS:
+        message = settings.agent_limit_message
+    else:
+        message = settings.refusal_message
+    return {"answer": message, "sources": [], "refused": True, "refusal_reason": reason}
 
 
 def make_agent_graph(
@@ -180,9 +218,12 @@ def make_agent_graph(
     client=None,
     clock: Callable[[], float] = time.monotonic,
     retrieve_fn: RetrieveFn = retrieve,
+    rerank_fn=rerank,
+    answer_fn=generate_answer,
 ):
-    """The loop around a ready BM25 index. `client`, `clock` and `retrieve_fn` are
-    injectable so tests run without a model, a real clock or a vector store."""
+    """The agent's graph around a ready BM25 index. The model client, clock,
+    retriever, reranker and answer step are injectable, so tests need no model, no
+    real clock and no vector store."""
     corpus = Corpus(bm25_index.chunks)
     prompt = load_prompt(settings.agent_prompt_file)
     # list_documents isn't offered to the agent: its answer is already in the
@@ -336,12 +377,64 @@ def make_agent_graph(
             update["stop_reason"] = stop
         return update
 
+    def gate(state: AgentState) -> AgentState:
+        """Decide what the answer step may see. Scores are always against the
+        user's ORIGINAL question, never against the agent's searches."""
+        reason = state["stop_reason"]
+        if reason != "done":  # a limit, an unparseable reply or an unreachable model
+            return {"top_score": float("-inf"), "docs": [], "scores": [], "refusal_reason": reason}
+        pool = list(state["pool"].values())
+        scored = rerank_fn(state["question"], pool, top_k=len(pool)) if pool else []
+        chosen = choose_context(
+            scored,
+            state["selected_ids"],
+            mode=settings.agent_gate_mode,
+            threshold=settings.refusal_threshold,
+            limit=settings.agent_max_context_chunks,
+        )
+        return {
+            "top_score": max((score for _, score in scored), default=float("-inf")),
+            "docs": [doc for doc, _ in chosen],
+            "scores": [score for _, score in chosen],
+            "refusal_reason": "" if chosen else "gate",
+        }
+
+    def generate(state: AgentState) -> AgentState:
+        # The pipeline's own answer step and prompt, on the gated chunks only, and
+        # always for the ORIGINAL question
+        try:
+            result = answer_fn(state["question"], state["docs"], provider=state.get("provider"))
+        except (RateLimitError, APIConnectionError, InternalServerError) as exc:
+            log.warning("answer model unavailable: %s", type(exc).__name__)
+            return {"refusal_reason": "model_unavailable"}
+        return {"answer": result.answer, "sources": result.sources, "refused": False}
+
+    def check_citations(state: AgentState) -> AgentState:
+        if state.get("refusal_reason"):  # generate couldn't reach the model
+            return {}
+        outside = citations_outside(state["answer"], state["docs"])
+        if outside:
+            log.warning("answer cited pages it wasn't shown: %s", sorted(outside))
+            return {"refusal_reason": "citation_outside_gate"}
+        return {}
+
+    def refuse(state: AgentState) -> AgentState:
+        return _refusal(state.get("refusal_reason") or "gate")
+
     graph = StateGraph(AgentState)
     graph.add_node("start", start)
     graph.add_node("agent", agent)
     graph.add_node("tools", run_tools)
+    graph.add_node("gate", gate)
+    graph.add_node("generate", generate)
+    graph.add_node("check_citations", check_citations)
+    graph.add_node("refuse", refuse)
     graph.add_edge(START, "start")
     graph.add_edge("start", "agent")
     graph.add_conditional_edges("agent", route_after_agent)
     graph.add_conditional_edges("tools", route_after_tools)
+    graph.add_conditional_edges("gate", route_after_gate)
+    graph.add_edge("generate", "check_citations")
+    graph.add_conditional_edges("check_citations", route_after_check)
+    graph.add_edge("refuse", END)
     return graph.compile()

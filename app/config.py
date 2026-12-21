@@ -136,6 +136,17 @@ class Settings(BaseSettings):
     agent_call_max_tokens: int = Field(default=512, ge=128, le=4096)
     agent_call_timeout_s: float = Field(default=10.0, gt=0, le=60)
     agent_prompt_file: str = "prompts/agent.yaml"
+    # The gate (feature 2, step 5). The pool is re-scored against the ORIGINAL question.
+    # per_chunk: every chunk shown to the answer step must pass on its own (default).
+    # top_score: the pipeline's rule, the best chunk passes and the rest go along.
+    # Step 7 measures both on the robustness set.
+    agent_gate_mode: Literal["per_chunk", "top_score"] = "per_chunk"
+    agent_max_context_chunks: int = Field(default=6, ge=1, le=10)  # shown to the answer
+    # The clear message when a loop limit is hit (spec: refuse, never guess)
+    agent_limit_message: str = (
+        "I couldn't finish searching the documents within my limits, so I won't guess. "
+        "Please try a narrower question."
+    )
 
     # Voice
     whisper_model: str = "mlx-community/whisper-base-mlx"

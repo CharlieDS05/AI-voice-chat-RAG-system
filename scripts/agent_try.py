@@ -1,10 +1,10 @@
-"""Run the evidence-gathering loop on one question and show what it did.
+"""Run the agent on one question and show what it did: its searches, what the
+gate let through (scored against the original question), and the final answer.
 
     CHROMA_DIR=chroma_demo python -m scripts.agent_try "Does training an AI on PII change anything?"
     CHROMA_DIR=chroma_demo python -m scripts.agent_try       # a two-part question
 
-Uses the hosted provider (HOSTED_API_KEY) and AGENT_MODEL. This is the loop only:
-it gathers evidence and stops. The gate and the answer come in the next step.
+Uses the hosted provider (HOSTED_API_KEY): AGENT_MODEL searches, HOSTED_MODEL answers.
 """
 
 import sys
@@ -21,7 +21,9 @@ def main(question: str) -> None:
     index = build_bm25_index()
     graph = make_agent_graph(index)
     began = time.perf_counter()
-    state = graph.invoke({"question": question}, config={"recursion_limit": 25})
+    state = graph.invoke(
+        {"question": question, "provider": "hosted"}, config={"recursion_limit": 25}
+    )
     seconds = time.perf_counter() - began
 
     print(f"question : {question}")
@@ -39,7 +41,12 @@ def main(question: str) -> None:
     cached = sum(u["cached"] for u in state["usage_log"])
     print(f"  uncached total: {state['agent_tokens'] - cached:,} of {state['agent_tokens']:,}")
     print(f"pool     : {len(state['pool'])} chunks")
-    print(f"selected : {state['selected_ids'] or '(none: the gate will pick by score)'}")
+    print(f"selected : {state['selected_ids'] or '(none: the gate picks by score)'}")
+    print(f"gate     : {settings.agent_gate_mode}, best score {state['top_score']:+.2f}")
+    for doc, score in zip(state.get("docs", []), state.get("scores", []), strict=True):
+        print(f"  shown  {score:+6.2f}  {doc.metadata['chunk_id']}")
+    print(f"result   : {state.get('refusal_reason') or 'answered'}")
+    print(f"answer   : {state['answer']}")
 
 
 if __name__ == "__main__":
