@@ -14,8 +14,10 @@ Hard limits, per question (spec: a limit hit means a refusal, never a guess):
   - AGENT_MAX_TOOL_CALLS tool calls (at most 6). Enforced by construction: once they
     are spent, the final call is made with tool_choice="none", so the model can only
     reply with its DONE line and the gate decides on the evidence found (decision of
-    21 Dec 2026: the model ignored a "no calls left" note and asked for more). A reply
-    that still carries tool calls, or more calls in one reply than are left, refuses.
+    21 Dec 2026: the model ignored a "no calls left" note and asked for more). If the
+    model still tries to call a tool, Groq rejects the request (400 tool_use_failed)
+    and the loop refuses (limit_tool_calls). More calls in one reply than are left
+    also refuse.
   - AGENT_MAX_TOKENS tokens, checked BEFORE each call against the projected prompt
   - AGENT_MAX_SECONDS seconds; each call's timeout shrinks to the time left
 
@@ -29,7 +31,8 @@ Every model output that steers the loop is checked, with a safe fallback:
     an error message for the model and still counts as a call
   - the final DONE line: against AgentSelection; anything invalid is dropped and the
     gate falls back to picking chunks by score
-  - output Groq can't parse (400 output_parse_failed): the loop stops (agent_error)
+  - output Groq can't parse (400 output_parse_failed, or tool_use_failed before the
+    budget is spent): the loop stops (agent_error)
 """
 
 import json
@@ -289,8 +292,14 @@ def make_agent_graph(
             log.warning("agent model unavailable: %s", type(exc).__name__)
             return {"stop_reason": "model_unavailable"}
         except BadRequestError as exc:
-            if getattr(exc, "code", None) == "output_parse_failed":
-                log.warning("agent output could not be parsed by the provider")
+            code = getattr(exc, "code", None)
+            if code == "tool_use_failed" and spent:
+                # tool_choice="none", but the model called a tool anyway: it insisted
+                # on going over the tool budget (seen 21 Dec 2026, robustness set)
+                log.warning("agent tried to call a tool with its budget spent")
+                return {"stop_reason": "limit_tool_calls"}
+            if code in ("output_parse_failed", "tool_use_failed"):
+                log.warning("agent output could not be parsed by the provider: %s", code)
                 return {"stop_reason": "agent_error"}
             raise  # any other 400 is a configuration bug: fail loudly
 

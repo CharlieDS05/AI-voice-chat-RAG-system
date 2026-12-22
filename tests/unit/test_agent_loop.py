@@ -339,6 +339,26 @@ def test_an_unreachable_model_stops_the_loop_as_unavailable(kind):
     assert state["stop_reason"] == "model_unavailable"
 
 
+def test_groq_rejecting_a_tool_call_on_the_final_call_refuses_as_a_tool_limit():
+    """What Groq really does: with tool_choice="none" it returns 400 tool_use_failed
+    instead of the tool call (21 Dec 2026). That must refuse, never crash."""
+    turns = [reply(tool_call("search", {"query": f"incidents {i}"}, f"c{i}")) for i in range(6)]
+    model = ScriptedModel(*turns, stub_error(openai.BadRequestError, code="tool_use_failed"))
+    state = run(model)
+    assert model.requests[6]["tool_choice"] == "none"
+    assert state["stop_reason"] == "limit_tool_calls"
+    assert state["refused"] is True and state["answer"] == settings.agent_limit_message
+
+
+def test_a_malformed_tool_call_before_the_budget_is_spent_is_an_agent_error():
+    model = ScriptedModel(
+        reply(tool_call("search", {"query": "incidents"})),
+        stub_error(openai.BadRequestError, code="tool_use_failed"),
+    )
+    state = run(model)
+    assert state["stop_reason"] == "agent_error" and state["refused"] is True
+
+
 def test_output_the_provider_cannot_parse_stops_the_loop_as_an_agent_error():
     model = ScriptedModel(
         reply(tool_call("search", {"query": "incidents"})),
