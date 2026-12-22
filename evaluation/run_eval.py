@@ -20,6 +20,8 @@ Usage (from project root):
     # the agent (feature 2) instead of the pipeline, paced for Groq's per-minute budget:
     CHROMA_DIR=chroma_demo python -m evaluation.run_eval --no-ragas --agent \
         --golden evaluation/golden_robust.yaml
+    # continue a run that stopped (e.g. at a daily request limit), skipping done questions:
+    ... --resume evaluation/results/eval_agent_<timestamp>.json
 """
 
 import argparse
@@ -84,6 +86,10 @@ def load_golden(path: str = "evaluation/golden.yaml") -> list[dict]:
 # tokens per minute), wait for the window to reset and run the case again.
 UNAVAILABLE_RETRIES = 3
 RETRY_WAIT_S = 20
+# Stop the run after this many questions in a row stay unavailable after their retries:
+# that is a daily limit, not a busy minute. On 21 Dec 2026 a run retried for 2.8 hours
+# after Groq's free tier (100 requests per model per day) ran out. Resume later instead.
+STOP_AFTER_UNAVAILABLE = 3
 
 
 # Pause between agent questions: on Groq's free tier one agent question can use most
@@ -96,12 +102,21 @@ def run_system(cases: list[dict], agent: bool = False, pause: float = 0.0) -> li
 
     agent=True runs the agent's graph (feature 2) instead of the pipeline, waiting
     `pause` seconds between questions so each starts with a fresh per-minute budget.
+    Stops early when STOP_AFTER_UNAVAILABLE questions in a row stay unavailable; the
+    questions not run are simply missing from the result (see --resume).
     """
     index = build_bm25_index()
     graph = make_agent_graph(index) if agent else make_graph(index)
     retry_wait = max(RETRY_WAIT_S, pause)
     records = []
+    unavailable_in_a_row = 0
     for number, case in enumerate(cases):
+        if unavailable_in_a_row >= STOP_AFTER_UNAVAILABLE:
+            print(
+                f"\n  Stopping: {unavailable_in_a_row} questions in a row were unavailable, "
+                "probably a daily limit. Continue later with --resume."
+            )
+            break
         if number and pause:
             time.sleep(pause)
         for attempt in range(UNAVAILABLE_RETRIES + 1):
@@ -159,7 +174,38 @@ def run_system(cases: list[dict], agent: bool = False, pause: float = 0.0) -> li
             f"top_score={state.get('top_score', float('nan')):+6.2f}{lift}  pages={pages}"
             + (f"  hit={hit}" if case["answerable"] and rec["outcome"] == "answered" else "")
         )
+        unavailable_in_a_row = unavailable_in_a_row + 1 if rec["outcome"] == "unavailable" else 0
     return records
+
+
+def resume_from(path: str, cases: list[dict], agent: bool) -> tuple[list[dict], list[dict]]:
+    """(records already done, cases still to run) from an earlier report of the same
+    golden set. Unavailable questions count as not done. Refuses to mix runs of a
+    different mode, agent model or gate mode: the merged report would mean nothing."""
+    previous = json.loads(Path(path).read_text(encoding="utf-8"))
+    scores = previous["scores"]
+    current = {
+        "mode": "agent" if agent else "pipeline",
+        **(
+            {"agent_model": settings.agent_model, "agent_gate_mode": settings.agent_gate_mode}
+            if agent
+            else {}
+        ),
+    }
+    for key, value in current.items():
+        if scores.get(key, "pipeline" if key == "mode" else None) != value:
+            raise SystemExit(f"Can't resume: {path} has {key}={scores.get(key)}, this run {value}")
+    done = {r["id"]: r for r in previous["records"] if r.get("outcome") != "unavailable"}
+    return (
+        [done[c["id"]] for c in cases if c["id"] in done],
+        [c for c in cases if c["id"] not in done],
+    )
+
+
+def merge_records(cases: list[dict], *runs: list[dict]) -> list[dict]:
+    """One record per question, in golden-set order; later runs win."""
+    by_id = {r["id"]: r for run in runs for r in run}
+    return [by_id[c["id"]] for c in cases if c["id"] in by_id]
 
 
 def _declined(r: dict) -> bool:
@@ -417,6 +463,9 @@ def main() -> None:
         default=None,
         help=f"seconds between questions (default: {AGENT_PAUSE_S} with --agent, else 0)",
     )
+    parser.add_argument(
+        "--resume", metavar="REPORT", help="continue an earlier run, skipping questions it did"
+    )
     args = parser.parse_args()
     pause = args.pause if args.pause is not None else (AGENT_PAUSE_S if args.agent else 0.0)
 
@@ -426,9 +475,13 @@ def main() -> None:
         if args.agent
         else "pipeline"
     )
-    print(f"Golden dataset: {len(cases)} cases from {args.golden}\nMode: {mode}\n\nRunning...")
+    done, todo = resume_from(args.resume, cases, args.agent) if args.resume else ([], cases)
+    print(f"Golden dataset: {len(cases)} cases from {args.golden}\nMode: {mode}")
+    if args.resume:
+        print(f"Resuming {args.resume}: {len(done)} done, {len(todo)} to run")
+    print("\nRunning...")
     start = time.time()
-    records = run_system(cases, agent=args.agent, pause=pause)
+    records = merge_records(cases, done, run_system(todo, agent=args.agent, pause=pause))
 
     scores = deterministic_metrics(records)
     if not args.no_ragas:
@@ -442,6 +495,8 @@ def main() -> None:
     else:
         scores["rewrite_enabled"] = settings.rewrite_enabled
     scores["eval_seconds"] = round(time.time() - start, 1)
+    finished = sum(r["outcome"] != "unavailable" for r in records)
+    scores["questions_done"] = f"{finished}/{len(cases)}"
 
     print("\n" + "=" * 50)
     print("EVALUATION SCORECARD")
@@ -465,6 +520,11 @@ def main() -> None:
         )
     )
     print(f"\nFull report: {report}")
+    if finished < len(cases):
+        print(
+            f"Incomplete: {len(cases) - finished} questions still to run. When the limit "
+            f"resets, add:  --resume {report}"
+        )
 
 
 if __name__ == "__main__":

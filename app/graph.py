@@ -114,7 +114,7 @@ def make_graph(bm25_index: BM25Index):
             # provider outage. A limit was hit, so refuse clearly instead of failing
             # the request. Configuration errors (bad key 401, unknown model 404,
             # bad request 400) are NOT caught: they must fail loudly, not look busy.
-            log.warning("answer model unavailable: %s", type(exc).__name__)
+            log.warning("answer model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
             return {
                 "answer": settings.unavailable_message,
                 "sources": [],

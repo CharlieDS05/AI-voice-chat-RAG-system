@@ -289,7 +289,8 @@ def make_agent_graph(
             )
         except (RateLimitError, APIConnectionError, InternalServerError) as exc:
             # Transient (a timeout is a kind of connection error): refuse clearly.
-            log.warning("agent model unavailable: %s", type(exc).__name__)
+            # the provider's message names the limit hit (per minute, per day, ...)
+            log.warning("agent model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
             return {"stop_reason": "model_unavailable"}
         except BadRequestError as exc:
             code = getattr(exc, "code", None)
@@ -414,7 +415,7 @@ def make_agent_graph(
         try:
             result = answer_fn(state["question"], state["docs"], provider=state.get("provider"))
         except (RateLimitError, APIConnectionError, InternalServerError) as exc:
-            log.warning("answer model unavailable: %s", type(exc).__name__)
+            log.warning("answer model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
             return {"refusal_reason": "model_unavailable"}
         return {"answer": result.answer, "sources": result.sources, "refused": False}
 
