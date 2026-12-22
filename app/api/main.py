@@ -33,10 +33,10 @@ def get_rag():
     """Lazy singleton: build the graph once, reuse across requests."""
     global _rag
     if _rag is None:
-        from app.graph import make_graph
+        from app.graph import build_graph
         from app.retrieval.bm25 import build_bm25_index
 
-        _rag = make_graph(build_bm25_index())
+        _rag = build_graph(build_bm25_index())  # the agent when AGENT_ENABLED
     return _rag
 
 

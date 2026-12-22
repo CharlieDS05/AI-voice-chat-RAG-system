@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
     rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
+    # Evidence-gathering agent (feature 2). Off by default and on the public server:
+    # on Groq's free tier it can handle about one question per minute (20 Dec 2026).
+    # The agent always searches with the hosted provider, so it needs HOSTED_API_KEY.
+    agent_enabled: bool = False
+
     # Evidence-gathering agent (feature 2): read-only tools. These shape what the tools
     # return (to the agent and to MCP clients). Groq's free tier allows 8,000 tokens per
     # minute and every agent call re-sends the conversation, so results are kept small:
@@ -196,6 +201,14 @@ class Settings(BaseSettings):
                 f"REWRITE_FLOOR ({self.rewrite_floor}) must be below "
                 f"REFUSAL_THRESHOLD ({self.refusal_threshold})"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _agent_needs_a_hosted_key(self):
+        # The agent's search loop always uses the hosted provider: fail at startup,
+        # not on the first question
+        if self.agent_enabled and not self.hosted_api_key:
+            raise ValueError("AGENT_ENABLED=true needs HOSTED_API_KEY (the agent searches with it)")
         return self
 
     @property

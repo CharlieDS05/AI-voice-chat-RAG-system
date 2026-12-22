@@ -160,3 +160,15 @@ def make_graph(bm25_index: BM25Index):
     graph.add_edge("refuse", END)
 
     return graph.compile()
+
+
+def build_graph(bm25_index: BM25Index):
+    """The graph the app serves: the agent (feature 2) when AGENT_ENABLED, otherwise
+    the pipeline above. Both return the same keys (answer, refused, sources, docs,
+    top_score, refusal_reason), so the API, the UI and the evaluation need no
+    special cases."""
+    if settings.agent_enabled:
+        from app.agent.loop import make_agent_graph  # imported only when used
+
+        return make_agent_graph(bm25_index)
+    return make_graph(bm25_index)

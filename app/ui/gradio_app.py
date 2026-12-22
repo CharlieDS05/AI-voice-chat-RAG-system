@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import gradio as gr
 
 from app.config import settings
-from app.graph import make_graph
+from app.graph import build_graph
 from app.ingestion.loader import ingest_pdf
 from app.retrieval.bm25 import build_bm25_index
 from app.retrieval.vectorstore import index_chunks
@@ -55,7 +55,7 @@ class RagApp:
             pass  # empty Chroma on first launch: fine, wait for an upload
 
     def rebuild(self) -> None:
-        self.graph = make_graph(build_bm25_index())
+        self.graph = build_graph(build_bm25_index())  # the agent when AGENT_ENABLED
 
     # Event handlers
 
