@@ -138,7 +138,11 @@ def _engine(provider: str) -> tuple[str, str]:
     """(provider display name, model id) for an engine, read from live settings."""
     if provider == "hosted":
         host = urlparse(settings.hosted_base_url).hostname or ""
-        return _PROVIDER_NAMES.get(host, host or "API provider"), settings.hosted_model
+        name = _PROVIDER_NAMES.get(host, host or "API provider")
+        if settings.provider_order:  # a router: also name who really receives the text
+            hosts = " or ".join(p.capitalize() for p in settings.provider_order)
+            name = f"{hosts} via {name}"
+        return name, settings.hosted_model
     return "Ollama", settings.ollama_model
 
 

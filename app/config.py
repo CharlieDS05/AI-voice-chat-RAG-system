@@ -6,6 +6,7 @@ This is the single source of truth for the local-vs-hosted LLM switch.
 
 import os
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,8 @@ class Settings(BaseSettings):
         # explicitly specify encoding to avoid issues on different platforms
         env_file_encoding="utf-8",
         extra="ignore",  # ignore unrelated env variables instead of crashing
+        # a validation error normally prints the input values, which include the API keys
+        hide_input_in_errors=True,
     )
 
     # The switch. Pydantic enforces it's one of exactly these two values.
@@ -34,6 +37,10 @@ class Settings(BaseSettings):
     hosted_model: str = "gpt-4o-mini"
     # repr=False: never print the secret when the object is printed
     hosted_api_key: str = Field(default="", repr=False)
+    # OpenRouter only: which hosts may serve the model, comma-separated, in order of
+    # preference. OpenRouter otherwise picks a host per request, and hosts differ in
+    # speed, precision and how they report errors, so results would not be repeatable.
+    hosted_providers: str = ""
 
     # Evaluation judge (defaults to generation provider if unset)
     judge_base_url: str = ""
@@ -204,12 +211,37 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _openrouter_names_its_hosts(self):
+        # Both or neither: OpenRouter without a host list picks hosts at random, and
+        # other APIs reject the routing field this setting adds to every request
+        if self.uses_openrouter and not self.provider_order:
+            raise ValueError("HOSTED_BASE_URL is OpenRouter: set HOSTED_PROVIDERS (e.g. groq)")
+        if self.provider_order and not self.uses_openrouter:
+            raise ValueError("HOSTED_PROVIDERS only works when HOSTED_BASE_URL is OpenRouter")
+        return self
+
+    @model_validator(mode="after")
     def _agent_needs_a_hosted_key(self):
         # The agent's search loop always uses the hosted provider: fail at startup,
         # not on the first question
         if self.agent_enabled and not self.hosted_api_key:
             raise ValueError("AGENT_ENABLED=true needs HOSTED_API_KEY (the agent searches with it)")
         return self
+
+    @property
+    def uses_openrouter(self) -> bool:
+        return urlparse(self.hosted_base_url).hostname == "openrouter.ai"
+
+    @property
+    def provider_order(self) -> list[str]:
+        return [p.strip().lower() for p in self.hosted_providers.split(",") if p.strip()]
+
+    @property
+    def hosted_route(self) -> str:
+        """Who serves the hosted models, e.g. "openrouter.ai/groq". Saved in every
+        evaluation report, so runs over different routes are never merged."""
+        host = urlparse(self.hosted_base_url).hostname or ""
+        return "/".join([host, ",".join(self.provider_order)]) if self.provider_order else host
 
     @property
     def tracing_enabled(self) -> bool:

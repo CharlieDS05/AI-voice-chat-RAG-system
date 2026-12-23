@@ -181,11 +181,13 @@ def run_system(cases: list[dict], agent: bool = False, pause: float = 0.0) -> li
 def resume_from(path: str, cases: list[dict], agent: bool) -> tuple[list[dict], list[dict]]:
     """(records already done, cases still to run) from an earlier report of the same
     golden set. Unavailable questions count as not done. Refuses to mix runs of a
-    different mode, agent model or gate mode: the merged report would mean nothing."""
+    different mode, provider route, agent model or gate mode: the merged report would
+    mean nothing."""
     previous = json.loads(Path(path).read_text(encoding="utf-8"))
     scores = previous["scores"]
     current = {
         "mode": "agent" if agent else "pipeline",
+        "route": settings.hosted_route if agent or settings.llm_provider == "hosted" else "local",
         **(
             {"agent_model": settings.agent_model, "agent_gate_mode": settings.agent_gate_mode}
             if agent
@@ -489,6 +491,8 @@ def main() -> None:
         scores.update(ragas_faithfulness(records))
 
     scores["mode"] = "agent" if args.agent else "pipeline"
+    hosted = args.agent or settings.llm_provider == "hosted"
+    scores["route"] = settings.hosted_route if hosted else "local"
     if args.agent:
         scores["agent_model"] = settings.agent_model
         scores["agent_gate_mode"] = settings.agent_gate_mode

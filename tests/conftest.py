@@ -10,3 +10,15 @@ needs no downloads at all.
 import os
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+import pytest  # noqa: E402 - after the environment is set
+
+
+@pytest.fixture(autouse=True)
+def direct_hosted_route(monkeypatch):
+    """Tests start from a provider called directly, whatever the developer's .env says.
+    Tests about OpenRouter set their own route."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "hosted_base_url", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(settings, "hosted_providers", "")

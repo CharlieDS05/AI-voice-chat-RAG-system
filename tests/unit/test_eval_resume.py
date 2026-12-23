@@ -69,6 +69,7 @@ def report_file(tmp_path, records, **scores):
     path = tmp_path / "eval_agent_old.json"
     base = {
         "mode": "agent",
+        "route": settings.hosted_route,
         "agent_model": settings.agent_model,
         "agent_gate_mode": settings.agent_gate_mode,
     }
@@ -102,6 +103,7 @@ def test_resume_skips_done_questions_and_retries_unavailable_ones(tmp_path):
             True,
         ),
         ({"agent_model": "some-other-model"}, True),
+        ({"route": "another-provider.example"}, True),
     ],
 )
 def test_resume_refuses_to_mix_different_runs(tmp_path, scores, agent):

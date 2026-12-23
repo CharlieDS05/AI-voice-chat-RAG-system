@@ -92,7 +92,7 @@ Browser ──HTTPS──▶ Caddy (automatic certificates) ──▶ app contai
 
 Image    ◀── ECR (arm64, tagged with the git commit it was built from)
 Secrets  ◀── SSM Parameter Store (read with the server's IAM role)
-Answers  ──▶ Groq (openai/gpt-oss-120b)
+Answers  ──▶ Groq via OpenRouter (openai/gpt-oss-120b)
 ```
 
 The image bakes in the NIST corpus (48 pages, 144 chunks), its index, the
@@ -171,7 +171,7 @@ docker build --platform linux/arm64 -t rag-demo:local .
 
 # 3. Secrets are passed at run time, never baked into the image.
 printf 'API_KEY=%s\nHOSTED_API_KEY=%s\n' \
-  "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" "your_groq_key" > .env.secrets
+  "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" "your_openrouter_key" > .env.secrets
 
 # 4. Run with the same memory limit as production.
 docker run --rm -p 8000:8000 --memory=1g --env-file .env.secrets rag-demo:local
@@ -299,7 +299,7 @@ pure configuration. Switch it in the UI at runtime, or set the default in `.env`
 | Mode | Model | Trade-off |
 |---|---|---|
 | `local` | Ollama (default `llama3.2:3b`) | Free and fully private; weaker on multi-step synthesis |
-| `hosted` | Any OpenAI-compatible API (the demo uses Groq with `openai/gpt-oss-120b`) | More capable; your question and the retrieved excerpts leave your machine |
+| `hosted` | Any OpenAI-compatible API (the demo uses `openai/gpt-oss-120b` on Groq, through OpenRouter) | More capable; your question and the retrieved excerpts leave your machine |
 
 Local mode needs no API key and is the default.
 
@@ -315,6 +315,19 @@ Local mode needs no API key and is the default.
    ```
 3. Verify and launch: `python -m scripts.check_config`, then
    `python -m scripts.run_ui`
+
+**Without the free tier's limits:** Groq's free tier allows 100 requests per model per
+day (December 2026). OpenRouter sells the same models pay-as-you-go, served by the same
+host when pinned to it:
+
+```bash
+HOSTED_BASE_URL=https://openrouter.ai/api/v1
+HOSTED_PROVIDERS=groq          # never routed to a different host
+HOSTED_API_KEY=your_openrouter_key
+```
+
+`python -m scripts.check_provider` tests everything the app needs from a provider
+(tools, JSON mode, reasoning effort, error handling) for less than one cent.
 
 Restart after any change — configuration is read once at startup.
 
@@ -594,10 +607,10 @@ API_KEY=$(aws ssm get-parameter --name /rag-demo/API_KEY --with-decryption \
 <summary><strong>First-time setup</strong></summary>
 
 ```bash
-# Secrets: a new random API key, and your Groq key
+# Secrets: a new random API key, and your OpenRouter key
 aws ssm put-parameter --name /rag-demo/API_KEY --type SecureString \
   --value="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-aws ssm put-parameter --name /rag-demo/HOSTED_API_KEY --type SecureString --value="your_groq_key"
+aws ssm put-parameter --name /rag-demo/HOSTED_API_KEY --type SecureString --value="your_openrouter_key"
 
 # Image registry
 aws ecr create-repository --repository-name rag-demo --image-scanning-configuration scanOnPush=true

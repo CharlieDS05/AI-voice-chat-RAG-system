@@ -45,14 +45,20 @@ from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
 from langgraph.graph import END, START, StateGraph
-from openai import APIConnectionError, BadRequestError, InternalServerError, RateLimitError
+from openai import APIStatusError, BadRequestError
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agent.answer import choose_context, citations_outside
 from app.agent.tools import Corpus, RetrieveFn, Toolbox, tool_specs
 from app.config import settings
 from app.generation.answer import generate_answer
-from app.generation.llm import get_client
+from app.generation.llm import (
+    UNAVAILABLE,
+    create_chat,
+    get_client,
+    hosted_body,
+    rejected_output,
+)
 from app.generation.prompts import load_prompt
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.pipeline import retrieve
@@ -277,7 +283,8 @@ def make_agent_graph(
         # Budget spent: the model may still reply (DONE), but may not call a tool
         spent = state["tool_calls"] >= settings.agent_max_tool_calls
         try:
-            response = model_client().chat.completions.create(
+            response = create_chat(
+                model_client(),
                 model=settings.agent_model,
                 messages=request,
                 tools=tools,  # still sent: same prompt prefix, so the cache can hit
@@ -285,24 +292,29 @@ def make_agent_graph(
                 temperature=0,
                 max_tokens=settings.agent_call_max_tokens,
                 timeout=min(settings.agent_call_timeout_s, left),
-                extra_body={"reasoning_effort": settings.agent_reasoning_effort},
+                extra_body=hosted_body(reasoning_effort=settings.agent_reasoning_effort),
             )
-        except (RateLimitError, APIConnectionError, InternalServerError) as exc:
-            # Transient (a timeout is a kind of connection error): refuse clearly.
-            # the provider's message names the limit hit (per minute, per day, ...)
-            log.warning("agent model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
-            return {"stop_reason": "model_unavailable"}
-        except BadRequestError as exc:
-            code = getattr(exc, "code", None)
-            if code == "tool_use_failed" and spent:
+        except (APIStatusError, *UNAVAILABLE) as exc:
+            # First: did the provider reject what the MODEL wrote? OpenRouter may wrap
+            # that in another status, so it is checked before "unavailable".
+            code = rejected_output(exc)
+            bad_request = isinstance(exc, BadRequestError)
+            if spent and (code == "tool_use_failed" or (bad_request and code is None)):
                 # tool_choice="none", but the model called a tool anyway: it insisted
-                # on going over the tool budget (seen 21 Dec 2026, robustness set)
-                log.warning("agent tried to call a tool with its budget spent")
+                # on going over the tool budget (seen 21 Dec 2026, robustness set).
+                # Hosts name this differently. The same request shape was accepted on
+                # every earlier call, so any 400 here is about this final call.
+                log.warning("final call without tools was rejected: %s", str(exc)[:200])
                 return {"stop_reason": "limit_tool_calls"}
-            if code in ("output_parse_failed", "tool_use_failed"):
+            if code:
                 log.warning("agent output could not be parsed by the provider: %s", code)
                 return {"stop_reason": "agent_error"}
-            raise  # any other 400 is a configuration bug: fail loudly
+            if isinstance(exc, UNAVAILABLE):
+                # Transient (a timeout is a kind of connection error): refuse clearly.
+                # the provider's message names the limit hit (per minute, per day, ...)
+                log.warning("agent model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
+                return {"stop_reason": "model_unavailable"}
+            raise  # any other error is a configuration bug: fail loudly
 
         usage = response.usage
         prompt_tokens = usage.prompt_tokens if usage else 0
@@ -414,7 +426,7 @@ def make_agent_graph(
         # always for the ORIGINAL question
         try:
             result = answer_fn(state["question"], state["docs"], provider=state.get("provider"))
-        except (RateLimitError, APIConnectionError, InternalServerError) as exc:
+        except UNAVAILABLE as exc:
             log.warning("answer model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
             return {"refusal_reason": "model_unavailable"}
         return {"answer": result.answer, "sources": result.sources, "refused": False}
