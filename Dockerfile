@@ -24,7 +24,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
     SERVER_NAME=0.0.0.0 \
     API_PORT=8000 \
     LLM_PROVIDER=hosted \
-    HOSTED_BASE_URL=https://api.groq.com/openai/v1 \
+    HOSTED_BASE_URL=https://openrouter.ai/api/v1 \
+    HOSTED_PROVIDERS=groq \
     HOSTED_MODEL=openai/gpt-oss-120b
 
 COPY --from=builder /opt/venv /opt/venv

@@ -18,10 +18,10 @@ from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
 from langgraph.graph import END, StateGraph
-from openai import APIConnectionError, InternalServerError, RateLimitError
 
 from app.config import settings
 from app.generation.answer import generate_answer
+from app.generation.llm import UNAVAILABLE
 from app.generation.rewrite import request_rephrasings
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.pipeline import retrieve, retrieve_with_rewrites
@@ -109,12 +109,12 @@ def make_graph(bm25_index: BM25Index):
             result = generate_answer(
                 state["question"], state["docs"], provider=state.get("provider")
             )
-        except (RateLimitError, APIConnectionError, InternalServerError) as exc:
-            # Transient only: rate limit, timeout (a kind of connection error) or a
-            # provider outage. A limit was hit, so refuse clearly instead of failing
-            # the request. Configuration errors (bad key 401, unknown model 404,
+        except UNAVAILABLE as exc:
+            # Not our bug: rate limit, timeout (a kind of connection error), a
+            # provider outage or no credit left. Refuse clearly instead of failing the
+            # request. Configuration errors (bad key 401, unknown model 404,
             # bad request 400) are NOT caught: they must fail loudly, not look busy.
-            log.warning("answer model unavailable: %s", type(exc).__name__)
+            log.warning("answer model unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
             return {
                 "answer": settings.unavailable_message,
                 "sources": [],
@@ -160,3 +160,15 @@ def make_graph(bm25_index: BM25Index):
     graph.add_edge("refuse", END)
 
     return graph.compile()
+
+
+def build_graph(bm25_index: BM25Index):
+    """The graph the app serves: the agent (feature 2) when AGENT_ENABLED, otherwise
+    the pipeline above. Both return the same keys (answer, refused, sources, docs,
+    top_score, refusal_reason), so the API, the UI and the evaluation need no
+    special cases."""
+    if settings.agent_enabled:
+        from app.agent.loop import make_agent_graph  # imported only when used
+
+        return make_agent_graph(bm25_index)
+    return make_graph(bm25_index)

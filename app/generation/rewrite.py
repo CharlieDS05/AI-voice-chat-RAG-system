@@ -13,7 +13,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from app.config import settings
-from app.generation.llm import get_client
+from app.generation.llm import create_chat, get_client, hosted_body
 from app.generation.prompts import load_prompt
 
 log = logging.getLogger(__name__)
@@ -68,11 +68,13 @@ def request_rephrasings(question: str, provider: str | None = None) -> RewriteRe
         client, default_model = get_client(provider, max_retries=0)
         model = settings.rewrite_model if hosted else default_model
         # reasoning_effort is a Groq/gpt-oss parameter; Ollama models don't take it
-        extra = {"reasoning_effort": settings.rewrite_reasoning_effort} if hosted else None
+        effort = settings.rewrite_reasoning_effort
+        extra = hosted_body(reasoning_effort=effort) if hosted else None
         prompt = load_prompt(settings.rewrite_prompt_file).render(
             question=question, n=str(settings.rewrite_max_variants)
         )
-        response = client.chat.completions.create(
+        response = create_chat(
+            client,
             model=model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.0,

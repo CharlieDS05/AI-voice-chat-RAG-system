@@ -9,6 +9,8 @@ Four testing levels, ordered by cost. Run the cheapest level that answers your q
 | Evaluation  | `CHROMA_DIR=chroma_eval python -m evaluation.run_eval`                                 | ~90s      | LLM + judge key      | "Is answer quality still good?"          |
 | CI gate     | `CHROMA_DIR=chroma_ci_db python -m evaluation.gate --golden evaluation/ci_golden.yaml` | ~90s      | same + fixture index | "Would this change be allowed to merge?" |
 
+The gate has a second part for the search agent (8 cases): add `--agent` to the CI gate command.
+
 ## Workflows
 
 * **While coding:** `pytest tests/unit`

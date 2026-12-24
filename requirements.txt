@@ -22,3 +22,6 @@ gradio>=6.0
 # Voice (Apple Silicon only; pulls torch back in)
 mlx-whisper
 piper-tts
+
+# MCP server (runs locally over stdio; not part of the deployed image)
+mcp>=2.3,<3

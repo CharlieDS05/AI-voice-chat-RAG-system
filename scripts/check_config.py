@@ -12,7 +12,8 @@ def main() -> None:
     print(f"Ollama model     : {settings.ollama_model}")
     print(f"Hosted base URL  : {settings.hosted_base_url}")
     print(f"Hosted model     : {settings.hosted_model}")
-    # We print only WHETHER a key is set — never the key itself.
+    if settings.provider_order:
+        print(f"Served by        : {', '.join(settings.provider_order)} (through OpenRouter)")
     # We print only WHETHER a key is set — never the key itself.
     key_status = "set" if settings.hosted_api_key else "not set (fine for local mode)"
     print(f"Hosted API key   : {key_status}")

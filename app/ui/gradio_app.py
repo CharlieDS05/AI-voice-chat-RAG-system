@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import gradio as gr
 
 from app.config import settings
-from app.graph import make_graph
+from app.graph import build_graph
 from app.ingestion.loader import ingest_pdf
 from app.retrieval.bm25 import build_bm25_index
 from app.retrieval.vectorstore import index_chunks
@@ -55,7 +55,7 @@ class RagApp:
             pass  # empty Chroma on first launch: fine, wait for an upload
 
     def rebuild(self) -> None:
-        self.graph = make_graph(build_bm25_index())
+        self.graph = build_graph(build_bm25_index())  # the agent when AGENT_ENABLED
 
     # Event handlers
 
@@ -138,7 +138,11 @@ def _engine(provider: str) -> tuple[str, str]:
     """(provider display name, model id) for an engine, read from live settings."""
     if provider == "hosted":
         host = urlparse(settings.hosted_base_url).hostname or ""
-        return _PROVIDER_NAMES.get(host, host or "API provider"), settings.hosted_model
+        name = _PROVIDER_NAMES.get(host, host or "API provider")
+        if settings.provider_order:  # a router: also name who really receives the text
+            hosts = " or ".join(p.capitalize() for p in settings.provider_order)
+            name = f"{hosts} via {name}"
+        return name, settings.hosted_model
     return "Ollama", settings.ollama_model
 
 
