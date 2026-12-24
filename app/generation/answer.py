@@ -26,6 +26,20 @@ class GroundedAnswer:
 _CITATION = re.compile(r"[\[【]\s*source\s*:\s*([^\]】]*?)\s*[\]】]", re.IGNORECASE)
 
 
+# Looser forms, seen in saved evaluation reports (23 Dec 2026): no "source:" at all,
+# "[corpus.pdf, p.43]", or several in one bracket, "[source: a.pdf, p.1; source: b.pdf, p.2]".
+# Anything the citation check can't read would escape it, so these are rewritten too.
+_BRACKET = re.compile(r"[\[【]([^\[\]【】]*\.pdf[^\[\]【】]*)[\]】]", re.IGNORECASE)
+_LABEL = re.compile(r"\s*(?:source\s*:)?\s*([^;,]+?\.pdf\s*,\s*p\.\s*\d+)\s*", re.IGNORECASE)
+
+
+def _split_bracket(match: re.Match) -> str:
+    labels = [_LABEL.fullmatch(part) for part in match.group(1).split(";")]
+    if not all(labels):
+        return match.group(0)  # not (only) citations: leave it alone
+    return " ".join(f"[source: {label.group(1)}]" for label in labels)
+
+
 def normalize_citations(text: str) -> str:
     """Rewrite every citation into the exact form the prompt asks for.
 
@@ -33,7 +47,7 @@ def normalize_citations(text: str) -> str:
     test and the benchmark all look for that form. Models drift from it, for
     example "[ source: corpus.pdf, p.42 ]", so one function restores it.
     """
-    return _CITATION.sub(r"[source: \1]", text)
+    return _CITATION.sub(r"[source: \1]", _BRACKET.sub(_split_bracket, text))
 
 
 def format_context(docs: list[Document]) -> str:

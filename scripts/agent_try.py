@@ -45,7 +45,9 @@ def main(question: str) -> None:
     print(f"gate     : {settings.agent_gate_mode}, best score {state['top_score']:+.2f}")
     for doc, score in zip(state.get("docs", []), state.get("scores", []), strict=True):
         print(f"  shown  {score:+6.2f}  {doc.metadata['chunk_id']}")
-    print(f"result   : {state.get('refusal_reason') or 'answered'}")
+    declined = state["answer"].strip() == settings.refusal_message
+    ending = state.get("refusal_reason") or ("declined by the model" if declined else "answered")
+    print(f"result   : {ending}")
     print(f"answer   : {state['answer']}")
 
 

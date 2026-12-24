@@ -3,6 +3,8 @@
 # Run on the server:  sudo bash /opt/rag-demo/deploy.sh
 # Safe to re-run: it always deploys the most recently pushed image in ECR,
 # and reads the secrets from Parameter Store using the server's IAM role.
+# The search agent is on. To go back to the pipeline, no new image needed:
+#   sudo AGENT_ENABLED=false bash /opt/rag-demo/deploy.sh
 set -euo pipefail
 mkdir -p /opt/rag-demo
 cd /opt/rag-demo
@@ -20,6 +22,7 @@ TAG=$(aws ecr describe-images --repository-name rag-demo \
 cat > .env <<EOF
 IMAGE=$REGISTRY/rag-demo:$TAG
 APP_VERSION=$TAG
+AGENT_ENABLED=${AGENT_ENABLED:-true}
 SITE_ADDRESS=$(echo "$IP" | tr . -).sslip.io
 EOF
 
@@ -43,6 +46,7 @@ services:
       LANGSMITH_TRACING: "true"
       LANGSMITH_PROJECT: rag-demo-prod
       APP_VERSION: ${APP_VERSION}
+      AGENT_ENABLED: ${AGENT_ENABLED}
     mem_limit: 1g
     restart: unless-stopped
   caddy:
@@ -75,4 +79,5 @@ EOF
 aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
 docker compose up -d
 docker compose ps
+grep AGENT_ENABLED .env
 echo "Deployed $REGISTRY/rag-demo:$TAG at https://$(echo "$IP" | tr . -).sslip.io"
