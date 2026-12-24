@@ -23,4 +23,4 @@ def default_settings(monkeypatch):
 
     monkeypatch.setattr(settings, "hosted_base_url", "https://api.groq.com/openai/v1")
     monkeypatch.setattr(settings, "hosted_providers", "")
-    monkeypatch.setattr(settings, "agent_on_limit", "refuse")
+    monkeypatch.setattr(settings, "agent_on_limit", "gate")

@@ -21,6 +21,7 @@ about training a transformer model?"* to watch it refuse.
 | Live benchmark, 40 questions against the deployed URL (3 Dec 2026) | answered 30/30 · all 30 cite an expected page · declined 10/10 unanswerable · 0 cut off |
 | Production latency, measured on the server from traces | answers p50 2.07 s / p95 3.02 s · refusals p50 1.04 s |
 | Faithfulness (Ragas, 12-case real-document set) | 0.92 at full judge coverage |
+| Search agent, 47-question robustness set (23 Dec 2026) | answered 26/39 vs 22/39 for the pipeline · both declined 8/8 unanswerable · 6.0 s vs 2.6 s per question |
 | Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25, threshold −5.0 |
 | Container | ≈500 MB compressed (arm64) · 525 MiB peak memory under a 1 GB limit · ~5 s to healthy |
 | Hosting | AWS EC2 `t4g.small` (Graviton) · about $17/month |
@@ -39,6 +40,10 @@ about training a transformer model?"* to watch it refuse.
 - **Structural refusal gate** — questions the corpus can't answer are refused
   *before* the LLM is called, making anti-hallucination a property of the
   architecture rather than of prompt compliance
+- **Search agent (optional)** — a LangGraph tool-calling loop that searches several
+  times and reads pages before answering; the same numeric gate still decides
+  whether to answer. Off by default (`AGENT_ENABLED`)
+- **MCP server** — the agent's three read-only tools for any MCP client, over stdio
 - **Swappable LLM provider** — local Ollama or any OpenAI-compatible hosted API,
   switchable from the UI or a single environment variable
 - **Voice mode** — MLX Whisper for speech-to-text, Piper for text-to-speech,
@@ -74,6 +79,24 @@ Question
                                     │
                             generate: the model itself may still decline
 ```
+
+With `AGENT_ENABLED=true`, a tool-calling loop replaces the single search
+(`app/agent/loop.py`):
+
+```
+Question ─► agent ⇄ tools: search(query), read_page(source, page)
+              │     at most 5 calls, 6,500 tokens, 30 s
+              ▼
+            gate: every chunk found is re-scored against the ORIGINAL question,
+              │   and only chunks at or above −5.0 go on
+              ├── none → refuse
+              └── generate with citations → citation check → answer
+                                             └── cites a page it wasn't shown → refuse
+```
+
+**The model decides how to search. The gate decides whether to answer.** Running out
+of tool calls or tokens ends the search, and the gate judges what was found
+(`AGENT_ON_LIMIT`). Running out of time refuses.
 
 The retrieval funnel is **cheap-and-broad first, expensive-and-precise second**:
 hybrid search optimizes recall over the whole corpus, then the cross-encoder
@@ -374,9 +397,24 @@ yourself.
 
 ---
 
+## MCP server
+
+The agent's tools (`search`, `read_page`, `list_documents`) are also available to any
+MCP client, such as Claude Desktop. The server is read-only, runs locally over stdio,
+and isn't part of the public deployment.
+
+```bash
+CHROMA_DIR=chroma_demo python -m scripts.mcp_check     # try it from a terminal
+CHROMA_DIR=chroma_demo python -m app.mcp_server        # the command a client runs
+```
+
+An MCP client gets passages, not answers: the refusal gate belongs to the app.
+
+---
+
 ## Evaluation & CI
 
-Quality is measured, not assumed. Three golden sets serve three purposes:
+Quality is measured, not assumed. Each golden set has one purpose:
 
 - `evaluation/golden.yaml` — hand-reviewed questions against a real document, for
   measuring answer quality
@@ -384,6 +422,10 @@ Quality is measured, not assumed. Three golden sets serve three purposes:
   (`scripts/make_ci_corpus.py`), for regression detection in CI
 - `evaluation/golden_demo.yaml` — questions against the public demo corpus, the
   NIST AI RMF
+- `evaluation/golden_hard.yaml` — the demo corpus in everyday words, for the rewrite
+- `evaluation/golden_robust.yaml` — 47 harder questions on the demo corpus in six
+  categories, for comparing the pipeline with the agent
+- `evaluation/ci_agent.yaml` — the agent's cases on the CI fixture
 
 The CI split exists because CI can only test against artifacts the repo is
 allowed to contain — hence a fictional handbook generated from committed code.
@@ -454,6 +496,39 @@ the live URL:
 API_KEY=... python evaluation/smoke_live.py https://52-44-32-240.sslip.io
 ```
 
+### Pipeline vs agent
+
+Both ran on `golden_robust.yaml` on 23 Dec 2026, with `gpt-oss-120b` writing the
+answers and `gpt-oss-20b` searching:
+
+| | Pipeline | Agent |
+|---|---|---|
+| Unanswerable questions declined | 8/8 | 8/8 |
+| Answerable questions answered | 22/39 | 26/39 |
+| Of the answered, an expected page was retrieved | 0.74 | 0.93 |
+| Seconds per question | 2.6 | 6.0 |
+| Tool calls / search tokens per question | – | 4.7 / 4,875 |
+
+By category, answered before → after: abbreviations 5 → 7, synonyms 4 → 6, everyday
+wording 2 → 3, multi-page 7 → 7, ambiguous 4 → 3 (7 or 8 questions each).
+
+**"Answered" is not "correct".** Reading every answer against the document, about 23 of
+the agent's 26 were good, against 18 of the pipeline's 22 (one reader, a small set).
+The agent's three bad ones:
+
+- `r-ab-ml-attacks`: names a gap in existing guidance, but not the one asked about
+- `r-mp-tevv-who`: says model builders also validate the model; page 16 recommends
+  keeping those roles separate
+- `r-syn-dependable`: lists every trustworthiness trait instead of explaining
+  reliability (the pipeline gets this one wrong too)
+
+```bash
+export LLM_PROVIDER=hosted CHROMA_DIR=chroma_demo
+python -m evaluation.run_eval --no-ragas --golden evaluation/golden_robust.yaml
+python -m evaluation.run_eval --no-ragas --golden evaluation/golden_robust.yaml --agent --pause 0
+python -m evaluation.compare_runs PIPELINE_REPORT.json AGENT_REPORT.json
+```
+
 ### The quality gate
 
 `evaluation/gate.py` runs the same evaluation and exits non-zero if any metric
@@ -462,7 +537,8 @@ falls below its threshold (see `THRESHOLDS` at the top of the file):
 ```bash
 python -m scripts.make_ci_corpus
 CHROMA_DIR=chroma_ci_db python -m scripts.build_index data/ci/ci_corpus.pdf
-CHROMA_DIR=chroma_ci_db python -m evaluation.gate
+CHROMA_DIR=chroma_ci_db python -m evaluation.gate            # the pipeline
+CHROMA_DIR=chroma_ci_db python -m evaluation.gate --agent    # the agent
 ```
 
 ### In CI
@@ -477,9 +553,14 @@ set includes unanswerable questions that land in the rewrite band and ones that
 pass the score gate on vocabulary alone, so every pull request tests both
 refusal layers, not just the first.
 
+The agent has its own gate on 8 cases: everyday wording, two-step questions, and
+unanswerable ones that it gets five tries to find evidence for. It must decline all of
+them, use its tools on every question, and stay within the tool limit.
+
 CI uses hosted generation (there is no Ollama on GitHub runners) via the provider
-switch. Set a repository secret named `GROQ_API_KEY` under
-*Settings → Secrets and variables → Actions*.
+switch. Set two repository secrets under *Settings → Secrets and variables → Actions*:
+`OPENROUTER_API_KEY` for the answers and the agent, and `GROQ_API_KEY` for the
+faithfulness judge.
 
 ### When the gate fails
 
@@ -662,6 +743,11 @@ aws ssm delete-parameters --names /rag-demo/API_KEY /rag-demo/HOSTED_API_KEY
 
 ## Limitations
 
+- **A right page doesn't guarantee a right answer.** The checks cover the evidence and
+  the citations, not whether the answer uses the evidence correctly (see
+  [Pipeline vs agent](#pipeline-vs-agent)). A self-check step is planned.
+- **On closely related questions, the model is the only guard.** All 8 unanswerable
+  questions of the robustness set pass the score gate; the answer model declined them.
 - **Scanned PDFs are not supported** (no OCR). Ingestion fails with a clear error.
 - **Voice requires a native Apple Silicon run** (MLX Whisper). Docker runs
   text-only.
@@ -774,10 +860,23 @@ problem taught:
   An unreachable answering model now produces a clear "busy, try again" refusal
   with its own reason, the evaluation runner waits and retries, and CI fails if
   any case was never answered.
+- **The agent first did worse than the pipeline: 18 answered against 22.** The rule was
+  "a limit hit means refuse", and 17 of 47 questions hit one, usually because the small
+  model kept asking for one more search. The evidence it had already found was thrown
+  away. Letting the unchanged gate judge that evidence raised it to 26, with no
+  unanswerable question let through. All 18 stayed answered in the second run.
+- **A router hides its host's error codes.** Through OpenRouter, Groq's
+  `tool_use_failed` arrives as a plain 400 with only the message left. Tests written from
+  the documentation passed; the first live run showed the difference. Errors are now
+  recognized by code or by wording, and requests are pinned to one host so that results
+  stay comparable.
 
 ## Changelog
 
-- **Unreleased** — Query-rewrite route for near-miss questions (one try, schema-
+- **Unreleased** — Optional search agent (LangGraph tool-calling loop, per-chunk gate,
+  citation check) and a local MCP server with the same read-only tools; a 47-question
+  robustness set; agent cases in the CI gate; OpenRouter pinned to Groq as the hosted
+  route. Query-rewrite route for near-miss questions (one try, schema-
   validated, scored against the original question), measured on a new hard set;
   clear refusals when the answering model is unavailable; `decline_rate` as a CI
   gate.

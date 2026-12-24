@@ -4,7 +4,7 @@ what was found by its usual rule. It must never let weaker evidence through."""
 import openai
 import pytest
 
-from app.config import settings
+from app.config import Settings, settings
 from tests.unit.test_agent_answer import SCORES, Recorder, run, stub_error
 from tests.unit.test_agent_loop import ScriptedModel, reply, tool_call
 
@@ -13,7 +13,6 @@ REJECTED = stub_error(openai.BadRequestError)  # an unnamed 400 on the final cal
 
 @pytest.fixture(autouse=True)
 def on_limit(monkeypatch):
-    monkeypatch.setattr(settings, "agent_on_limit", "gate")
     monkeypatch.setattr(settings, "agent_max_tool_calls", 1)
     monkeypatch.setattr(settings, "agent_max_tokens", 6000)
 
@@ -67,7 +66,12 @@ def test_other_failures_never_reach_the_gate(monkeypatch, failure, reason):
     assert state["refusal_reason"] == reason
 
 
-def test_the_default_keeps_the_spec_rule(monkeypatch):
+def test_gate_is_the_default(monkeypatch):
+    monkeypatch.delenv("AGENT_ON_LIMIT", raising=False)
+    assert Settings(_env_file=None).agent_on_limit == "gate"
+
+
+def test_refuse_brings_back_the_original_rule(monkeypatch):
     monkeypatch.setattr(settings, "agent_on_limit", "refuse")
     recorder = Recorder(SCORES)
     state = run(ScriptedModel(search(), REJECTED), recorder)

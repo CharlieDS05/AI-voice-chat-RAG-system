@@ -10,18 +10,18 @@ that pool against the user's ORIGINAL question, and only chunks that pass reach
 the answer step (app/agent/answer.py has the rules). The answer is written by the
 same step and prompt as the pipeline's, and may cite only pages it was shown.
 
-Hard limits, per question (spec: a limit hit means a refusal, never a guess):
+Hard limits, per question. A spent budget never means a guess: with
+AGENT_ON_LIMIT=gate (the default) running out of tool calls or tokens ends the SEARCH,
+and the gate judges the evidence found so far by its usual rule; with refuse, or when
+the time runs out, the question is refused.
   - AGENT_MAX_TOOL_CALLS tool calls (at most 6). Enforced by construction: once they
     are spent, the final call is made with tool_choice="none", so the model can only
     reply with its DONE line and the gate decides on the evidence found (decision of
     21 Dec 2026: the model ignored a "no calls left" note and asked for more). If the
     model still tries to call a tool, Groq rejects the request (400 tool_use_failed)
-    and the loop refuses (limit_tool_calls). More calls in one reply than are left
-    also refuse.
+    and the loop stops (limit_tool_calls). So do more calls in one reply than are left.
   - AGENT_MAX_TOKENS tokens, checked BEFORE each call against the projected prompt
   - AGENT_MAX_SECONDS seconds; each call's timeout shrinks to the time left
-With AGENT_ON_LIMIT=gate, running out of tool calls or tokens ends the SEARCH instead:
-the gate then judges the evidence found so far, by its usual rule.
 
 Keeping each call small (Groq's free tier: 8,000 tokens per minute): every call
 re-sends the conversation, so only the newest tool results go in full; older ones

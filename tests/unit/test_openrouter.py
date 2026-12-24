@@ -237,10 +237,10 @@ def searches(n):
         error(400, "Another host's own words for the same refusal"),
     ],
 )
-def test_a_rejected_final_call_refuses_as_a_tool_limit(server, body):
+def test_a_rejected_final_call_ends_as_a_tool_limit(server, body):
     spent = settings.agent_max_tool_calls
     state = run(ScriptedModel(*searches(spent), caught_from(server, 400, body)))
-    assert state["stop_reason"] == "limit_tool_calls" and state["refused"] is True
+    assert state["stop_reason"] == "limit_tool_calls"
 
 
 def test_a_malformed_tool_call_through_openrouter_is_an_agent_error(server):

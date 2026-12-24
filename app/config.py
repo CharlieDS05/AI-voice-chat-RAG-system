@@ -111,8 +111,9 @@ class Settings(BaseSettings):
     rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
     rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
-    # Evidence-gathering agent (feature 2). Off by default and on the public server:
-    # on Groq's free tier it can handle about one question per minute (20 Dec 2026).
+    # Evidence-gathering agent (feature 2). Off by default and on the public server: it
+    # answers more questions but takes about 6 s instead of 2.6 s (23 Dec 2026), and on
+    # Groq's free tier it can handle only about one question per minute.
     # The agent always searches with the hosted provider, so it needs HOSTED_API_KEY.
     agent_enabled: bool = False
 
@@ -155,11 +156,13 @@ class Settings(BaseSettings):
     agent_gate_mode: Literal["per_chunk", "top_score"] = "per_chunk"
     agent_max_context_chunks: int = Field(default=6, ge=1, le=10)  # shown to the answer
     # When the search budget (tool calls or tokens) runs out:
-    # refuse: refuse without looking at what was found (the spec's rule).
     # gate: searching ends, and the gate judges the evidence found so far, by the same
     # rule as always. It never answers on weaker evidence. Time limits always refuse.
-    agent_on_limit: Literal["refuse", "gate"] = "refuse"
-    # The clear message when a loop limit is hit (spec: refuse, never guess)
+    # refuse: refuse without looking at what was found (the original rule).
+    # Measured 23 Dec 2026, robustness set: 26 of 39 answered with gate, 18 with refuse,
+    # and all 8 unanswerable questions declined with both.
+    agent_on_limit: Literal["refuse", "gate"] = "gate"
+    # Shown when a limit ended the search and what was found isn't enough to answer
     agent_limit_message: str = (
         "I couldn't finish searching the documents within my limits, so I won't guess. "
         "Please try a narrower question."

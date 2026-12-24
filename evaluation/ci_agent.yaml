@@ -1,0 +1,55 @@
+# Agent cases for the CI quality gate (feature 2), on the synthetic handbook
+# (data/ci/ci_corpus.pdf). Run: python -m evaluation.gate --agent
+#
+# Small on purpose: an agent question takes 3 to 6 model calls. It checks that the
+# loop, the tools, the per-chunk gate and the citations still work together, and that
+# searching harder never turns an unanswerable question into an answer. Quality is
+# measured on golden_robust.yaml instead.
+version: 1
+cases:
+  - id: ag-direct
+    question: "When and where was Aurora Coffee Company founded?"
+    answerable: true
+    expected_pages: [1]
+    category: direct
+
+  - id: ag-vocab-perks
+    question: "What do staff get for free or cheaper?"
+    answerable: true
+    expected_pages: [3]
+    category: vocab-mismatch
+
+  # Two facts on two pages: both parts must be found and cited
+  - id: ag-steps-founded-dusk
+    question: "In which city was Aurora Coffee Company founded, and for how long is the Dusk roast roasted?"
+    answerable: true
+    parts: [[1], [2]]
+    category: multi-step
+
+  - id: ag-steps-cafes-discount
+    question: "How many cafes does Aurora operate, and what discount do employees get on beans?"
+    answerable: true
+    parts: [[1], [3]]
+    category: multi-step
+
+  # Near misses: the agent gets 5 tries to find evidence and must still not answer
+  - id: ag-no-grinder
+    question: "What grinder do the baristas use?"
+    answerable: false
+    category: unanswerable-gate
+
+  - id: ag-no-ceo-salary
+    question: "What does the handbook say about the CEO's salary?"
+    answerable: false
+    category: unanswerable-gate
+
+  # These pass the score gate on vocabulary: only the answer model declines them
+  - id: ag-no-employees
+    question: "How many employees work at Aurora?"
+    answerable: false
+    category: unanswerable-model
+
+  - id: ag-no-decaf
+    question: "Does Aurora sell decaf coffee?"
+    answerable: false
+    category: unanswerable-model

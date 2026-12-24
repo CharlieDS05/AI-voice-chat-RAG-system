@@ -241,7 +241,9 @@ def test_the_models_own_refusal_sentence_passes_through_as_a_decline():
         ),
     ],
 )
-def test_loop_failures_refuse_before_any_scoring(turns, reason):
+def test_loop_failures_refuse_before_any_scoring(monkeypatch, turns, reason):
+    # with AGENT_ON_LIMIT=gate a spent budget is judged instead: test_agent_on_limit.py
+    monkeypatch.setattr(settings, "agent_on_limit", "refuse")
     recorder = Recorder(SCORES)
     state = run(ScriptedModel(*turns), recorder)
     assert recorder.reranked is None and recorder.answered is None
