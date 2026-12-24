@@ -117,17 +117,18 @@ def test_an_unavailable_model_is_retried_after_a_full_pause(harness):
 
 
 def test_agent_metrics():
-    def rec(tools, tokens, reason=""):
+    def rec(tools, tokens, reason="", stop=""):
         return {
             "mode": "agent",
             "outcome": "gate" if reason else "answered",
             "tool_calls": tools,
             "agent_tokens": tokens,
             "refusal_reason": reason,
+            "stop_reason": stop or reason or "done",
         }
 
     records = [
-        rec(2, 2500),
+        rec(2, 2500, stop="limit_tool_calls"),  # AGENT_ON_LIMIT=gate: searched out, answered
         rec(5, 6300, "limit_tokens"),
         rec(3, 3400, "citation_outside_gate"),
         rec(1, 900, "agent_error"),
@@ -137,7 +138,8 @@ def test_agent_metrics():
         "max_tool_calls": 5,
         "avg_agent_tokens": 3275,
         "max_agent_tokens": 6300,
-        "loop_limit_hits": 1,
+        "loop_limit_hits": 2,
+        "answered_after_limit": 1,
         "agent_errors": 1,
         "citation_refusals": 1,
     }

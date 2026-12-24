@@ -15,10 +15,12 @@ import pytest  # noqa: E402 - after the environment is set
 
 
 @pytest.fixture(autouse=True)
-def direct_hosted_route(monkeypatch):
-    """Tests start from a provider called directly, whatever the developer's .env says.
+def default_settings(monkeypatch):
+    """Tests start from the defaults for the provider route and the limit rule, whatever
+    the developer's .env says.
     Tests about OpenRouter set their own route."""
     from app.config import settings
 
     monkeypatch.setattr(settings, "hosted_base_url", "https://api.groq.com/openai/v1")
     monkeypatch.setattr(settings, "hosted_providers", "")
+    monkeypatch.setattr(settings, "agent_on_limit", "refuse")

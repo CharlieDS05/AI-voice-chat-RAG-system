@@ -34,9 +34,13 @@ UNAVAILABLE = (RateLimitError, APIConnectionError, InternalServerError, ModelUna
 # 402: no credit left. 408: the provider timed out. The SDK has no class for either.
 _UNAVAILABLE_STATUS = {402, 408}
 
-# How Groq names output it rejects: a tool call where none was allowed or a malformed
-# one, and text it can't parse
-_REJECTED_OUTPUT = ("tool_use_failed", "output_parse_failed")
+# How Groq names output it rejects (a tool call where none was allowed or a malformed
+# one, and text it can't parse), with the words of its messages. OpenRouter drops the
+# code and keeps only the message (seen 23 Dec 2026), so the words are needed too.
+_REJECTED_OUTPUT = {
+    "tool_use_failed": ("tool choice is none", "failed to call a function", "tool call validation"),
+    "output_parse_failed": ("could not be parsed", "parsing failed"),
+}
 
 
 def hosted_body(**params) -> dict:
@@ -50,11 +54,13 @@ def hosted_body(**params) -> dict:
 def rejected_output(exc: Exception) -> str | None:
     """The provider's code when it rejected what the MODEL wrote, else None.
 
-    Groq puts it in error.code. OpenRouter puts its own number there and the host's
-    error deeper in the body, so the whole error is searched.
+    Groq puts it in error.code. OpenRouter puts its own number there, so the whole
+    error is searched, for the code and for Groq's own words.
     """
-    text = f"{getattr(exc, 'code', '')} {getattr(exc, 'body', '')} {exc}"
-    return next((code for code in _REJECTED_OUTPUT if code in text), None)
+    text = f"{getattr(exc, 'code', '')} {getattr(exc, 'body', '')} {exc}".lower()
+    named = [code for code in _REJECTED_OUTPUT if code in text]  # the code is exact: it wins
+    worded = [c for c, words in _REJECTED_OUTPUT.items() if any(w in text for w in words)]
+    return next(iter(named + worded), None)
 
 
 def create_chat(client, **request):

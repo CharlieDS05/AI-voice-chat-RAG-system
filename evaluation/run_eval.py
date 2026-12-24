@@ -181,7 +181,7 @@ def run_system(cases: list[dict], agent: bool = False, pause: float = 0.0) -> li
 def resume_from(path: str, cases: list[dict], agent: bool) -> tuple[list[dict], list[dict]]:
     """(records already done, cases still to run) from an earlier report of the same
     golden set. Unavailable questions count as not done. Refuses to mix runs of a
-    different mode, provider route, agent model or gate mode: the merged report would
+    different mode, provider route, agent model, gate or limit mode: the merged report would
     mean nothing."""
     previous = json.loads(Path(path).read_text(encoding="utf-8"))
     scores = previous["scores"]
@@ -189,7 +189,11 @@ def resume_from(path: str, cases: list[dict], agent: bool) -> tuple[list[dict], 
         "mode": "agent" if agent else "pipeline",
         "route": settings.hosted_route if agent or settings.llm_provider == "hosted" else "local",
         **(
-            {"agent_model": settings.agent_model, "agent_gate_mode": settings.agent_gate_mode}
+            {
+                "agent_model": settings.agent_model,
+                "agent_gate_mode": settings.agent_gate_mode,
+                "agent_on_limit": settings.agent_on_limit,
+            }
             if agent
             else {}
         ),
@@ -302,7 +306,8 @@ def agent_metrics(records: list[dict]) -> dict:
 
     - avg_tool_calls / max_tool_calls: tool calls per question (the cap is 5)
     - avg_agent_tokens / max_agent_tokens: loop tokens per question (the cap is 6,500)
-    - loop_limit_hits: questions refused because a loop limit was hit
+    - loop_limit_hits: questions whose search was ended by a loop limit
+    - answered_after_limit: how many of those were still answered (AGENT_ON_LIMIT=gate)
     - agent_errors:    replies the provider couldn't parse
     - citation_refusals: answers refused for citing a page they weren't shown
     """
@@ -316,7 +321,10 @@ def agent_metrics(records: list[dict]) -> dict:
         "max_tool_calls": max(tools),
         "avg_agent_tokens": round(sum(tokens) / len(runs)),
         "max_agent_tokens": max(tokens),
-        "loop_limit_hits": sum(r.get("refusal_reason") in LOOP_LIMITS for r in runs),
+        "loop_limit_hits": sum(r.get("stop_reason") in LOOP_LIMITS for r in runs),
+        "answered_after_limit": sum(
+            r.get("stop_reason") in LOOP_LIMITS and r.get("outcome") == "answered" for r in runs
+        ),
         "agent_errors": sum(r.get("refusal_reason") == "agent_error" for r in runs),
         "citation_refusals": sum(r.get("refusal_reason") == "citation_outside_gate" for r in runs),
     }
@@ -496,6 +504,7 @@ def main() -> None:
     if args.agent:
         scores["agent_model"] = settings.agent_model
         scores["agent_gate_mode"] = settings.agent_gate_mode
+        scores["agent_on_limit"] = settings.agent_on_limit
     else:
         scores["rewrite_enabled"] = settings.rewrite_enabled
     scores["eval_seconds"] = round(time.time() - start, 1)

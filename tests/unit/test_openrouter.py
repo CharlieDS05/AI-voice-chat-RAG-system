@@ -125,6 +125,11 @@ def groq_error(code):
     return error(400, provider_name="Groq", raw=raw)
 
 
+def seen(message):
+    """The shape OpenRouter really sends (23 Dec 2026): Groq's words, without its code."""
+    return error(400, f"Upstream error from Groq: {message}", provider_name="Groq")
+
+
 def completion(finish_reason="stop", **choice):
     message = {"role": "assistant", "content": "ready"}
     return {
@@ -193,6 +198,22 @@ def test_groqs_error_code_is_found_inside_openrouters_error(server, status, code
     assert llm.rejected_output(caught.value) == code
 
 
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("Tool choice is none, but model called a tool", "tool_use_failed"),
+        ("Failed to call a function. Please adjust your prompt.", "tool_use_failed"),
+        ("Parsing failed. The output could not be parsed.", "output_parse_failed"),
+        ("unknown parameter", None),
+    ],
+)
+def test_groqs_words_are_recognized_when_openrouter_drops_the_code(server, message, code):
+    server.reply = (400, seen(message))
+    with pytest.raises(openai.BadRequestError) as caught:
+        call(server)
+    assert llm.rejected_output(caught.value) == code
+
+
 # --- what the graphs do with them -------------------------------------------------------
 
 
@@ -230,6 +251,12 @@ def test_a_malformed_tool_call_through_openrouter_is_an_agent_error(server):
 def test_a_bad_request_before_the_final_call_still_fails_loudly(server):
     with pytest.raises(openai.BadRequestError):
         run(ScriptedModel(caught_from(server, 400, error(400, "unknown parameter"))))
+
+
+def test_an_unnamed_400_after_a_good_call_refuses_instead_of_crashing(server):
+    exc = caught_from(server, 400, seen("something Groq never said before"))
+    state = run(ScriptedModel(*searches(1), exc))
+    assert state["stop_reason"] == "agent_error" and state["refused"] is True
 
 
 def test_running_out_of_credit_stops_the_agent_as_unavailable(server):

@@ -154,6 +154,11 @@ class Settings(BaseSettings):
     # Step 7 measures both on the robustness set.
     agent_gate_mode: Literal["per_chunk", "top_score"] = "per_chunk"
     agent_max_context_chunks: int = Field(default=6, ge=1, le=10)  # shown to the answer
+    # When the search budget (tool calls or tokens) runs out:
+    # refuse: refuse without looking at what was found (the spec's rule).
+    # gate: searching ends, and the gate judges the evidence found so far, by the same
+    # rule as always. It never answers on weaker evidence. Time limits always refuse.
+    agent_on_limit: Literal["refuse", "gate"] = "refuse"
     # The clear message when a loop limit is hit (spec: refuse, never guess)
     agent_limit_message: str = (
         "I couldn't finish searching the documents within my limits, so I won't guess. "

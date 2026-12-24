@@ -20,6 +20,8 @@ Hard limits, per question (spec: a limit hit means a refusal, never a guess):
     also refuse.
   - AGENT_MAX_TOKENS tokens, checked BEFORE each call against the projected prompt
   - AGENT_MAX_SECONDS seconds; each call's timeout shrinks to the time left
+With AGENT_ON_LIMIT=gate, running out of tool calls or tokens ends the SEARCH instead:
+the gate then judges the evidence found so far, by its usual rule.
 
 Keeping each call small (Groq's free tier: 8,000 tokens per minute): every call
 re-sends the conversation, so only the newest tool results go in full; older ones
@@ -210,6 +212,8 @@ def route_after_check(state: AgentState) -> Literal["refuse", "__end__"]:
 
 # Loop endings that refuse before any scoring, and the message each one shows
 LOOP_REFUSALS = {"limit_tool_calls", "limit_tokens", "limit_time", "agent_error"}
+# Limits on searching: with AGENT_ON_LIMIT=gate, what was found is judged, not dropped
+SEARCH_BUDGETS = {"limit_tool_calls", "limit_tokens"}
 
 
 def _refusal(reason: str) -> AgentState:
@@ -306,8 +310,10 @@ def make_agent_graph(
                 # every earlier call, so any 400 here is about this final call.
                 log.warning("final call without tools was rejected: %s", str(exc)[:200])
                 return {"stop_reason": "limit_tool_calls"}
-            if code:
-                log.warning("agent output could not be parsed by the provider: %s", code)
+            # After a successful call the request itself is known to be valid, so an
+            # unnamed 400 is about the model's output too, not our configuration
+            if code or (bad_request and state["model_calls"] > 0):
+                log.warning("agent output rejected by the provider: %s", str(exc)[:200])
                 return {"stop_reason": "agent_error"}
             if isinstance(exc, UNAVAILABLE):
                 # Transient (a timeout is a kind of connection error): refuse clearly.
@@ -403,9 +409,11 @@ def make_agent_graph(
         """Decide what the answer step may see. Scores are always against the
         user's ORIGINAL question, never against the agent's searches."""
         reason = state["stop_reason"]
-        if reason != "done":  # a limit, an unparseable reply or an unreachable model
-            return {"top_score": float("-inf"), "docs": [], "scores": [], "refusal_reason": reason}
         pool = list(state["pool"].values())
+        budget_spent = reason in SEARCH_BUDGETS and settings.agent_on_limit == "gate"
+        # Otherwise: a limit, an unparseable reply or an unreachable model
+        if reason != "done" and not (budget_spent and pool):
+            return {"top_score": float("-inf"), "docs": [], "scores": [], "refusal_reason": reason}
         scored = rerank_fn(state["question"], pool, top_k=len(pool)) if pool else []
         chosen = choose_context(
             scored,
@@ -418,7 +426,7 @@ def make_agent_graph(
             "top_score": max((score for _, score in scored), default=float("-inf")),
             "docs": [doc for doc, _ in chosen],
             "scores": [score for _, score in chosen],
-            "refusal_reason": "" if chosen else "gate",
+            "refusal_reason": "" if chosen else ("gate" if reason == "done" else reason),
         }
 
     def generate(state: AgentState) -> AgentState:

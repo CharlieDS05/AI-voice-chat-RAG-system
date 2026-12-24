@@ -72,6 +72,7 @@ def report_file(tmp_path, records, **scores):
         "route": settings.hosted_route,
         "agent_model": settings.agent_model,
         "agent_gate_mode": settings.agent_gate_mode,
+        "agent_on_limit": settings.agent_on_limit,
     }
     path.write_text(json.dumps({"scores": {**base, **scores}, "records": records}))
     return str(path)
