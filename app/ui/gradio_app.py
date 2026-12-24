@@ -317,9 +317,16 @@ def build_demo() -> gr.Blocks:
                 "(MLX Whisper). Running in text-only mode.*"
             )
 
-        gr.HTML(flow_html(provider_name, threshold), **raw)
+        agent_model = settings.agent_model if settings.agent_enabled else ""
+        gr.HTML(flow_html(provider_name, threshold, agent=agent_model), **raw)
         gr.HTML(
-            monitoring_html(traced, TRACE_RETENTION_DAYS, settings.rerank_top_k, threshold),
+            monitoring_html(
+                traced,
+                TRACE_RETENTION_DAYS,
+                settings.rerank_top_k,
+                threshold,
+                agent=settings.agent_enabled,
+            ),
             **raw,
         )
         gr.HTML(footer_html(), **raw)

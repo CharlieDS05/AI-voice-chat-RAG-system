@@ -111,9 +111,9 @@ class Settings(BaseSettings):
     rewrite_timeout_s: float = Field(default=5.0, gt=0, le=30)
     rewrite_prompt_file: str = "prompts/rewrite.yaml"
 
-    # Evidence-gathering agent (feature 2). Off by default and on the public server: it
-    # answers more questions but takes about 6 s instead of 2.6 s (23 Dec 2026), and on
-    # Groq's free tier it can handle only about one question per minute.
+    # Evidence-gathering agent (feature 2). Off by default; the public server turns it on
+    # in deploy/deploy.sh. It answers more questions but takes about 5 s instead of 2.6 s
+    # (23 Dec 2026), and on Groq's free tier it handles only about one question a minute.
     # The agent always searches with the hosted provider, so it needs HOSTED_API_KEY.
     agent_enabled: bool = False
 
@@ -154,7 +154,10 @@ class Settings(BaseSettings):
     # top_score: the pipeline's rule, the best chunk passes and the rest go along.
     # Step 7 measures both on the robustness set.
     agent_gate_mode: Literal["per_chunk", "top_score"] = "per_chunk"
-    agent_max_context_chunks: int = Field(default=6, ge=1, le=10)  # shown to the answer
+    # Chunks shown to the answer step. 10, not 6: with 6, a passage that answered the
+    # question could pass the gate and still be cut (seen 23 Dec 2026). Measured on the
+    # robustness set: 27 of 39 answered instead of 26, none lost, 8 of 8 declined.
+    agent_max_context_chunks: int = Field(default=10, ge=1, le=10)
     # When the search budget (tool calls or tokens) runs out:
     # gate: searching ends, and the gate judges the evidence found so far, by the same
     # rule as always. It never answers on weaker evidence. Time limits always refuse.

@@ -621,8 +621,8 @@ def steps_html(demo: bool, threshold: float) -> str:
             (
                 "Probe the edges",
                 "Ask something the framework does not cover. When the best reranked "
-                f"excerpt scores below <code>{_thr(threshold)}</code>, the model is "
-                "never called and the system says so instead of guessing.",
+                f"excerpt scores below <code>{_thr(threshold)}</code>, the answering "
+                "model is never called and the system says so instead of guessing.",
             ),
         ]
         local = [
@@ -820,8 +820,21 @@ def data_notice_html(
     """
 
 
-def flow_html(llm_short: str, threshold: float) -> str:
-    """System flow as inline SVG: nodes, curved edges, edge labels."""
+def flow_html(llm_short: str, threshold: float, agent: str = "") -> str:
+    """System flow as inline SVG: nodes, curved edges, edge labels. `agent` is the
+    search agent's model name when it is on: the page must describe what really runs."""
+    if agent:
+        lede = f"""A small model ({esc(agent)}) plans several searches and reads pages.
+        Each search runs lexical and dense retrieval, fuses the two rankings and reorders
+        them with a cross-encoder. Then everything found is scored against your original
+        question, and a deterministic threshold decides whether the answering model is
+        called at all."""
+        searches = "<span><i>Agentic search:</i> &nbsp;the model searches, the gate decides</span>"
+    else:
+        lede = """A question runs through lexical and dense search in parallel, the two
+        rankings are fused, a cross-encoder reorders what survives, and a
+        deterministic threshold decides whether the answering model is called at all."""
+        searches = ""
     return f"""
     <div id="vx-how" class="vx-section vx-section-dots">
       <div class="vx-sec-head">
@@ -829,9 +842,7 @@ def flow_html(llm_short: str, threshold: float) -> str:
           <p class="vx-eyebrow">Architecture</p>
           <h2>Two retrievers, one gate, every claim traceable</h2>
         </div>
-        <p>A question runs through lexical and dense search in parallel, the two
-        rankings are fused, a cross-encoder reorders what survives, and a
-        deterministic threshold decides whether the model is called at all.</p>
+        <p>{lede}</p>
       </div>
 
       <svg class="vx-diagram" viewBox="0 0 1120 330" xmlns="http://www.w3.org/2000/svg"
@@ -882,7 +893,7 @@ def flow_html(llm_short: str, threshold: float) -> str:
 
         <rect class="n" x="956" y="210" width="160" height="52" rx="10"/>
         <text class="t" x="1036" y="232" text-anchor="middle">Declines</text>
-        <text class="s" x="1036" y="248" text-anchor="middle">LLM never called</text>
+        <text class="s" x="1036" y="248" text-anchor="middle">no answer is written</text>
 
         <rect class="lp" x="468" y="152" width="48" height="20" rx="10"/>
         <text class="lt" x="492" y="166" text-anchor="middle">top-k</text>
@@ -894,6 +905,7 @@ def flow_html(llm_short: str, threshold: float) -> str:
 
       <div class="vx-legend">
         <span><i>Deterministic:</i> &nbsp;the gate is a numeric threshold, not an LLM decision</span>
+        {searches}
         <span><i>Swappable:</i> &nbsp;local Ollama or a hosted API, switched at request time</span>
         <span><i>Measured:</i> &nbsp;Ragas faithfulness runs as a CI quality gate</span>
       </div>
@@ -901,7 +913,9 @@ def flow_html(llm_short: str, threshold: float) -> str:
     """
 
 
-def monitoring_html(traced: bool, retention_days: int, rerank_top_k: int, threshold: float) -> str:
+def monitoring_html(
+    traced: bool, retention_days: int, rerank_top_k: int, threshold: float, agent: bool = False
+) -> str:
     """How a request appears in LangSmith: span tree plus what each label is for."""
     status = (
         '<span class="vx-pill live">Live <b>LangSmith</b></span>'
@@ -919,16 +933,20 @@ def monitoring_html(traced: bool, retention_days: int, rerank_top_k: int, thresh
             f'<span class="vx-kind {kind}">{kind}</span></div>'
         )
 
+    if agent:
+        find = [
+            row(1, "├─", "agent", "a small model picks the next search", "llm"),
+            row(1, "├─", "tools", "search or read_page &middot; repeats, at most 5 calls", "chain"),
+            row(1, "├─", "gate", "scores all evidence against the original question", "chain"),
+        ]
+    else:
+        keeps = f"BM25 + vector &rarr; RRF &rarr; rerank, keeps top {rerank_top_k}"
+        find = [row(1, "├─", "retrieve", keeps, "chain")]
+
     rows = "".join(
         [
             row(0, "", "rag-question", "root run &middot; tagged ui | voice | api", "chain"),
-            row(
-                1,
-                "├─",
-                "retrieve",
-                f"BM25 + vector &rarr; RRF &rarr; rerank, keeps top {rerank_top_k}",
-                "chain",
-            ),
+            *find,
             row(1, "├─", "generate", "grounded prompt with labelled excerpts", "chain"),
             row(2, "└─", "ChatOpenAI", "prompt, completion, token usage, latency", "llm"),
             row(
@@ -976,7 +994,7 @@ def monitoring_html(traced: bool, retention_days: int, rerank_top_k: int, thresh
             <p>Every trace records <code>app_version</code>, the git commit of the
             image that served it, so a quality drop maps to the deploy that caused it.</p></div>
           <div class="vx-mcard"><h4>Refusals are auditable</h4>
-            <p>A refused question has no <code>llm</code> span and spends zero tokens.
+            <p>A question refused by the gate has no <code>generate</code> span.
             The gate's decision is visible in the trace, not inferred from the answer.</p></div>
         </div>
       </div>

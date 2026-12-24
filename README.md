@@ -21,7 +21,8 @@ about training a transformer model?"* to watch it refuse.
 | Live benchmark, 40 questions against the deployed URL (3 Dec 2026) | answered 30/30 · all 30 cite an expected page · declined 10/10 unanswerable · 0 cut off |
 | Production latency, measured on the server from traces | answers p50 2.07 s / p95 3.02 s · refusals p50 1.04 s |
 | Faithfulness (Ragas, 12-case real-document set) | 0.92 at full judge coverage |
-| Search agent, 47-question robustness set (23 Dec 2026) | answered 26/39 vs 22/39 for the pipeline · both declined 8/8 unanswerable · 6.0 s vs 2.6 s per question |
+| Search agent, 47-question robustness set (23 Dec 2026) | answered 27/39 vs 22/39 for the pipeline · both declined 8/8 unanswerable · 4.6 s vs 2.6 s per question |
+| Search agent, demo golden set (7 cases) | 7/7 |
 | Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25, threshold −5.0 |
 | Container | ≈500 MB compressed (arm64) · 525 MiB peak memory under a 1 GB limit · ~5 s to healthy |
 | Hosting | AWS EC2 `t4g.small` (Graviton) · about $17/month |
@@ -42,7 +43,7 @@ about training a transformer model?"* to watch it refuse.
   architecture rather than of prompt compliance
 - **Search agent (optional)** — a LangGraph tool-calling loop that searches several
   times and reads pages before answering; the same numeric gate still decides
-  whether to answer. Off by default (`AGENT_ENABLED`)
+  whether to answer. On in the public demo, off by default elsewhere (`AGENT_ENABLED`)
 - **MCP server** — the agent's three read-only tools for any MCP client, over stdio
 - **Swappable LLM provider** — local Ollama or any OpenAI-compatible hosted API,
   switchable from the UI or a single environment variable
@@ -386,7 +387,7 @@ curl -s -X POST http://localhost:8000/ask \
 
 The response carries the answer, whether it was refused, the sources (file,
 page, chunk), and the top reranker score. A refused question returns a fixed
-message with no sources, and the LLM is never called.
+message with no sources, and the answering model is never called.
 
 Authentication fails closed: a missing or wrong key gets **401**, and a server
 started without a key configured refuses every request with **503** instead of
@@ -504,23 +505,23 @@ answers and `gpt-oss-20b` searching:
 | | Pipeline | Agent |
 |---|---|---|
 | Unanswerable questions declined | 8/8 | 8/8 |
-| Answerable questions answered | 22/39 | 26/39 |
-| Of the answered, an expected page was retrieved | 0.74 | 0.93 |
-| Seconds per question | 2.6 | 6.0 |
-| Tool calls / search tokens per question | – | 4.7 / 4,875 |
+| Answerable questions answered | 22/39 | 27/39 |
+| Of those that passed the gate, an expected page was retrieved | 0.74 | 0.97 |
+| Seconds per question | 2.6 | 4.6 |
+| Tool calls / search tokens per question | – | 4.7 / 5,005 |
 
-By category, answered before → after: abbreviations 5 → 7, synonyms 4 → 6, everyday
+By category, answered by pipeline → agent: abbreviations 5 → 7, synonyms 4 → 7, everyday
 wording 2 → 3, multi-page 7 → 7, ambiguous 4 → 3 (7 or 8 questions each).
 
-**"Answered" is not "correct".** Reading every answer against the document, about 23 of
-the agent's 26 were good, against 18 of the pipeline's 22 (one reader, a small set).
+**"Answered" is not "correct".** Reading every answer against the document, about 24 of
+the agent's 27 were good, against 18 of the pipeline's 22 (one reader, a small set).
 The agent's three bad ones:
 
 - `r-ab-ml-attacks`: names a gap in existing guidance, but not the one asked about
 - `r-mp-tevv-who`: says model builders also validate the model; page 16 recommends
   keeping those roles separate
-- `r-syn-dependable`: lists every trustworthiness trait instead of explaining
-  reliability (the pipeline gets this one wrong too)
+- `r-syn-openness`: describes the open process that produced the framework, not the
+  transparency of an AI system
 
 ```bash
 export LLM_PROVIDER=hosted CHROMA_DIR=chroma_demo
@@ -677,7 +678,7 @@ docker push $REGISTRY/rag-demo:$TAG
 
 # On the server, in a Session Manager terminal
 sudo curl -fsSL https://raw.githubusercontent.com/CharlieDS05/AI-voice-chat-RAG-system/main/deploy/deploy.sh -o /opt/rag-demo/deploy.sh
-sudo bash /opt/rag-demo/deploy.sh
+sudo bash /opt/rag-demo/deploy.sh    # the search agent is on; prefix AGENT_ENABLED=false to turn it off
 
 # Back on your machine: check the live system
 API_KEY=$(aws ssm get-parameter --name /rag-demo/API_KEY --with-decryption \
@@ -864,7 +865,14 @@ problem taught:
   "a limit hit means refuse", and 17 of 47 questions hit one, usually because the small
   model kept asking for one more search. The evidence it had already found was thrown
   away. Letting the unchanged gate judge that evidence raised it to 26, with no
-  unanswerable question let through. All 18 stayed answered in the second run.
+  unanswerable question let through.
+- **Good evidence can pass the gate and still be cut.** The same question was answered in
+  one run and declined in another: the agent had picked two irrelevant passages, and the
+  one that answered it ranked below the six we showed the model. Showing ten fixed it
+  (3 of 3 tries) and raised the set to 27 of 39, with nothing lost.
+- **A citation check only covers the formats it can read.** One long answer cited pages as
+  `[corpus.pdf, p.43]`, without `source:`, and the check skipped them silently. Loose
+  forms found across all saved reports are now normalized first, then checked.
 - **A router hides its host's error codes.** Through OpenRouter, Groq's
   `tool_use_failed` arrives as a plain 400 with only the message left. Tests written from
   the documentation passed; the first live run showed the difference. Errors are now

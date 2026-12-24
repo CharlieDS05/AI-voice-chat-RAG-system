@@ -72,6 +72,7 @@ def health() -> dict:
         "provider": settings.llm_provider,
         "demo_mode": settings.demo_mode,
         "tracing": settings.tracing_enabled,
+        "mode": "agent" if settings.agent_enabled else "pipeline",
         "version": settings.app_version,
     }
 
@@ -82,7 +83,7 @@ def ask(request: Request, body: AskRequest) -> AskResponse:
     """Answer a question from the indexed corpus, with citations.
 
     Returns refused=true when retrieved evidence scores below the
-    answerability threshold — the LLM is not called in that case.
+    answerability threshold — the answering model is not called in that case.
     """
     try:
         client = request.headers.get("x-client")

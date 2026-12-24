@@ -1,7 +1,9 @@
 """Citations are normalised to the one form every consumer checks for."""
 
 import pytest
+from langchain_core.documents import Document
 
+from app.agent.answer import citations_outside
 from app.generation.answer import normalize_citations
 
 CANONICAL = "Leaders are responsible [source: corpus.pdf, p.42]."
@@ -25,6 +27,27 @@ def test_every_citation_in_an_answer_is_fixed():
     assert normalize_citations(raw) == "A [source: a.pdf, p.1] and B [source: b.pdf, p.2]."
 
 
+def test_a_citation_without_the_word_source_is_fixed():
+    raw = "Roles may be unclear [corpus.pdf, p.45]."  # seen 23 Dec 2026
+    assert normalize_citations(raw) == "Roles may be unclear [source: corpus.pdf, p.45]."
+
+
+def test_several_citations_in_one_bracket_are_split():
+    raw = "A [source: a.pdf, p.40; source: a.pdf, p.14] and B 【a.pdf, p.1 ; b c.pdf, p.2】."
+    assert normalize_citations(raw) == (
+        "A [source: a.pdf, p.40] [source: a.pdf, p.14] "
+        "and B [source: a.pdf, p.1] [source: b c.pdf, p.2]."
+    )
+
+
+@pytest.mark.parametrize(
+    "raw", ["No [corpus.pdf, p.99].", "No [source: corpus.pdf, p.1; source: corpus.pdf, p.99]."]
+)
+def test_a_loosely_written_citation_no_longer_escapes_the_citation_check(raw):
+    shown = [Document(page_content="x", metadata={"source": "corpus.pdf", "page": 1})]
+    assert citations_outside(normalize_citations(raw), shown) == {("corpus.pdf", 99)}
+
+
 def test_other_brackets_are_left_alone():
-    text = "See [1] and [Table 2]; GOVERN [is cross-cutting]."
+    text = "See [1] and [Table 2]; GOVERN [is cross-cutting]; [see corpus.pdf for more]."
     assert normalize_citations(text) == text
