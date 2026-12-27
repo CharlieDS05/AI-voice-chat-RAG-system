@@ -21,7 +21,7 @@ about training a transformer model?"* to watch it refuse.
 | Live benchmark, 40 questions against the deployed URL (3 Dec 2026) | answered 30/30 · all 30 cite an expected page · declined 10/10 unanswerable · 0 cut off |
 | Production latency, measured on the server from traces | answers p50 2.07 s / p95 3.02 s · refusals p50 1.04 s |
 | Faithfulness (Ragas, 12-case real-document set) | 0.92 at full judge coverage |
-| Search agent, 47-question robustness set (23 Dec 2026) | answered 27/39 vs 22/39 for the pipeline · both declined 8/8 unanswerable · 4.6 s vs 2.6 s per question |
+| Search agent, 47-question robustness set (23 Dec 2026) | answered 25–27/39 (two runs) vs 22/39 for the pipeline · both declined 8/8 unanswerable · 4.6 s vs 2.6 s per question |
 | Search agent, demo golden set (7 cases) | 7/7 |
 | Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25, threshold −5.0 |
 | Container | ≈500 MB compressed (arm64) · 525 MiB peak memory under a 1 GB limit · ~5 s to healthy |
@@ -505,7 +505,7 @@ answers and `gpt-oss-20b` searching:
 | | Pipeline | Agent |
 |---|---|---|
 | Unanswerable questions declined | 8/8 | 8/8 |
-| Answerable questions answered | 22/39 | 27/39 |
+| Answerable questions answered | 22/39 | 27/39 (25/39 on 27 Dec) |
 | Of those that passed the gate, an expected page was retrieved | 0.74 | 0.97 |
 | Seconds per question | 2.6 | 4.6 |
 | Tool calls / search tokens per question | – | 4.7 / 5,005 |
@@ -522,6 +522,10 @@ The agent's three bad ones:
   keeping those roles separate
 - `r-syn-openness`: describes the open process that produced the framework, not the
   transparency of an AI system
+
+The agent varies between runs. Repeated on 27 Dec 2026, it answered 25, about 23 of them
+good, and again declined 8/8. The two it no longer answered were `r-ab-ml-attacks` and
+`r-syn-openness`, both wrong answers before; `r-syn-dependable` came back too broad.
 
 ```bash
 export LLM_PROVIDER=hosted CHROMA_DIR=chroma_demo
@@ -873,6 +877,11 @@ problem taught:
 - **A citation check only covers the formats it can read.** One long answer cited pages as
   `[corpus.pdf, p.43]`, without `source:`, and the check skipped them silently. Loose
   forms found across all saved reports are now normalized first, then checked.
+- **The document's own page numbers misled the model.** Page 33 of the PDF prints
+  "Page 28", and the model cited page 28 in 2 of 5 tries. The citation check caught it, so
+  a good answer was refused instead of sending the reader to the wrong page. Printed page
+  numbers are now removed from what the models read; the index is unchanged. A single
+  7/7 smoke test had missed it: repeated runs showed it.
 - **A router hides its host's error codes.** Through OpenRouter, Groq's
   `tool_use_failed` arrives as a plain 400 with only the message left. Tests written from
   the documentation passed; the first live run showed the difference. Errors are now

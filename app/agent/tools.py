@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.config import settings
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.pipeline import retrieve
+from app.retrieval.text import for_model
 
 # --- Argument schemas: every tool call the model makes is checked against these ----
 
@@ -175,7 +176,7 @@ def format_search(results: list[tuple[Document, float]], snippet_chars: int) -> 
                 "source": doc.metadata["source"],
                 "page": doc.metadata["page"],
                 "score": round(score, 2),
-                "text": doc.page_content[:snippet_chars],
+                "text": for_model(doc.page_content)[:snippet_chars],
             }
             for doc, score in results
         ]
@@ -183,7 +184,7 @@ def format_search(results: list[tuple[Document, float]], snippet_chars: int) -> 
 
 
 def format_page(chunks: list[Document], max_chars: int) -> dict:
-    text = "\n".join(chunk.page_content for chunk in chunks)
+    text = "\n".join(for_model(chunk.page_content) for chunk in chunks)
     return {
         "source": chunks[0].metadata["source"],
         "page": chunks[0].metadata["page"],

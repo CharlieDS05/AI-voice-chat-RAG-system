@@ -43,6 +43,8 @@ for c in cases:
         f"{'PASS' if ok else 'FAIL'}  {c['id']:<28} refused={body['refused']!s:<5} "
         f"top_score={body['top_score']:+6.2f}  pages={sorted(pages)}"
     )
+    if not ok:  # the wording shows which refusal it was, or what was wrongly answered
+        print(f"      answer: {body['answer'][:300]}")
 
 print(f"\n{len(cases) - failures}/{len(cases)} passed")
 sys.exit(1 if failures else 0)
