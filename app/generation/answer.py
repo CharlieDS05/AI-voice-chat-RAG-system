@@ -13,6 +13,7 @@ from langchain_core.documents import Document
 
 from app.generation.llm import complete
 from app.generation.prompts import load_prompt
+from app.retrieval.text import for_model
 
 
 @dataclass
@@ -55,7 +56,9 @@ def format_context(docs: list[Document]) -> str:
     blocks = []
     for doc in docs:
         meta = doc.metadata
-        blocks.append(f"[source: {meta['source']}, p.{meta['page']}]\n{doc.page_content}")
+        blocks.append(
+            f"[source: {meta['source']}, p.{meta['page']}]\n{for_model(doc.page_content)}"
+        )
     return "\n\n---\n\n".join(blocks)
 
 
