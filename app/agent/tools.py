@@ -24,7 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import settings
 from app.retrieval.bm25 import BM25Index
+from app.retrieval.hybrid import hybrid_search
 from app.retrieval.pipeline import retrieve
+from app.retrieval.reranker import rerank
 from app.retrieval.text import for_model
 
 # --- Argument schemas: every tool call the model makes is checked against these ----
@@ -136,6 +138,18 @@ class Corpus:
 RetrieveFn = Callable[..., list[tuple[Document, float]]]
 
 
+def agent_retrieve(
+    query: str, index: BM25Index, top_k: int | None = None
+) -> list[tuple[Document, float]]:
+    """retrieve(), with fewer passages scored (AGENT_RERANK_CANDIDATES), or none. The
+    order here only decides what the agent reads next, never what may be answered."""
+    candidates = settings.agent_rerank_candidates
+    if candidates == 0:
+        return hybrid_search(query, index, top_n=top_k)
+    docs = [doc for doc, _ in hybrid_search(query, index, top_n=candidates)]
+    return rerank(query, docs, top_k=top_k)
+
+
 def search(
     query: str,
     index: BM25Index,
@@ -166,7 +180,11 @@ def list_documents(corpus: Corpus) -> list[dict]:
 # --- What the model is shown ---------------------------------------------------------
 
 
-def format_search(results: list[tuple[Document, float]], snippet_chars: int) -> dict:
+def format_search(
+    results: list[tuple[Document, float]], snippet_chars: int, scored: bool = True
+) -> dict:
+    """scored=False leaves the score out: a fusion score (about 0.03) says nothing about
+    relevance, and the model would read it as "irrelevant"."""
     if not results:
         return {"results": [], "note": "No matching passages."}
     return {
@@ -175,7 +193,7 @@ def format_search(results: list[tuple[Document, float]], snippet_chars: int) -> 
                 "chunk_id": doc.metadata["chunk_id"],
                 "source": doc.metadata["source"],
                 "page": doc.metadata["page"],
-                "score": round(score, 2),
+                **({"score": round(score, 2)} if scored else {}),
                 "text": for_model(doc.page_content)[:snippet_chars],
             }
             for doc, score in results
@@ -252,7 +270,7 @@ class Toolbox:
         self,
         index: BM25Index,
         corpus: Corpus | None = None,
-        retrieve_fn: RetrieveFn = retrieve,
+        retrieve_fn: RetrieveFn = agent_retrieve,
         pool: dict[str, Document] | None = None,
         searched: Iterable[str] = (),
         pages_read: Iterable[tuple[str, int]] = (),
@@ -307,7 +325,8 @@ class Toolbox:
         self._searched.add(key)
         results = search(args.query, self.index, retrieve_fn=self.retrieve_fn)
         new = self._collect(doc for doc, _ in results)
-        content = format_search(results, settings.agent_snippet_chars)
+        scored = settings.agent_rerank_candidates > 0
+        content = format_search(results, settings.agent_snippet_chars, scored=scored)
         return ToolResult("search", label, content, ok=True, new_chunks=new)
 
     @traceable(name="tool: read_page", **_TOOL_TRACE)

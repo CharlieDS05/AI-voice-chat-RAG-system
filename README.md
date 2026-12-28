@@ -505,7 +505,7 @@ answers and `gpt-oss-20b` searching:
 | | Pipeline | Agent |
 |---|---|---|
 | Unanswerable questions declined | 8/8 | 8/8 |
-| Answerable questions answered | 22/39 | 27/39 (25/39 on 27 Dec) |
+| Answerable questions answered | 22/39 | 27/39 (25/39 on 27 and 28 Dec) |
 | Of those that passed the gate, an expected page was retrieved | 0.74 | 0.97 |
 | Seconds per question | 2.6 | 4.6 |
 | Tool calls / search tokens per question | – | 4.7 / 5,005 |
@@ -876,12 +876,18 @@ problem taught:
   (3 of 3 tries) and raised the set to 27 of 39, with nothing lost.
 - **A citation check only covers the formats it can read.** One long answer cited pages as
   `[corpus.pdf, p.43]`, without `source:`, and the check skipped them silently. Loose
-  forms found across all saved reports are now normalized first, then checked.
+  forms found across all saved reports are now normalized first, then checked. A
+  third form appeared days later, so the check now reads a file name and page however
+  they are written.
 - **The document's own page numbers misled the model.** Page 33 of the PDF prints
   "Page 28", and the model cited page 28 in 2 of 5 tries. The citation check caught it, so
   a good answer was refused instead of sending the reader to the wrong page. Printed page
   numbers are now removed from what the models read; the index is unchanged. A single
   7/7 smoke test had missed it: repeated runs showed it.
+- **Half of the waiting time was avoidable work.** Traces of the live site showed 2.8 s of
+  6.8 s in the agent's searches: each scored 10 passages with the cross-encoder, and the
+  gate then scored everything again. Scoring 5 per search gave the same quality; scoring
+  none lost three answers. The setting is `AGENT_RERANK_CANDIDATES`.
 - **A router hides its host's error codes.** Through OpenRouter, Groq's
   `tool_use_failed` arrives as a plain 400 with only the message left. Tests written from
   the documentation passed; the first live run showed the difference. Errors are now

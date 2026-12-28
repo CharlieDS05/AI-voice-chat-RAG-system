@@ -505,6 +505,8 @@ def main() -> None:
         scores["agent_model"] = settings.agent_model
         scores["agent_gate_mode"] = settings.agent_gate_mode
         scores["agent_on_limit"] = settings.agent_on_limit
+        scores["agent_rerank_candidates"] = settings.agent_rerank_candidates
+        scores["agent_max_context_chunks"] = settings.agent_max_context_chunks
     else:
         scores["rewrite_enabled"] = settings.rewrite_enabled
     scores["eval_seconds"] = round(time.time() - start, 1)
