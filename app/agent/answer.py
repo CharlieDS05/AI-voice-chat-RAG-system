@@ -25,6 +25,12 @@ GateMode = Literal["per_chunk", "top_score"]
 # [source: corpus.pdf, p.42], the form normalize_citations() guarantees
 _CITATION = re.compile(r"\[source:\s*([^,\]]+?)\s*,\s*p\.\s*(\d+)\s*\]", re.IGNORECASE)
 
+# The same pair written any other way: "(see corpus.pdf, p. 9)", "corpus.pdf, page 9".
+# Three formats escaped the check before this (23 and 28 Dec 2026).
+_ANY_CITATION = re.compile(
+    r"([^\[\]【】():;,\n]+\.pdf)\s*,\s*(?:pp?\.?|pages?)\s*(\d+)", re.IGNORECASE
+)
+
 
 def choose_context(
     scored: Scored,
@@ -61,6 +67,18 @@ def cited_locations(answer: str) -> set[tuple[str, int]]:
 
 
 def citations_outside(answer: str, docs: list[Document]) -> set[tuple[str, int]]:
-    """Cited (source, page) pairs that no chunk shown to the model comes from."""
+    """Cited (source, page) pairs that no chunk shown to the model comes from,
+    whatever brackets or words the model put around them."""
     shown = {(doc.metadata["source"], int(doc.metadata["page"])) for doc in docs}
-    return cited_locations(answer) - shown
+    cited = cited_locations(answer)
+    cited |= {(text.strip(), int(page)) for text, page in _ANY_CITATION.findall(answer or "")}
+
+    def was_shown(name: str, page: int) -> bool:
+        # The loose pattern may catch extra words ("see corpus.pdf") or only the end of
+        # a file name with brackets ("v2.pdf"), so either may end with the other
+        return any(
+            page == shown_page and (name.endswith(source) or source.endswith(name))
+            for source, shown_page in shown
+        )
+
+    return {(name, page) for name, page in cited if not was_shown(name, page)}

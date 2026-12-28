@@ -31,6 +31,8 @@ _CITATION = re.compile(r"[\[【]\s*source\s*:\s*([^\]】]*?)\s*[\]】]", re.IGNO
 # "[corpus.pdf, p.43]", or several in one bracket, "[source: a.pdf, p.1; source: b.pdf, p.2]".
 # Anything the citation check can't read would escape it, so these are rewritten too.
 _BRACKET = re.compile(r"[\[【]([^\[\]【】]*\.pdf[^\[\]【】]*)[\]】]", re.IGNORECASE)
+# In round brackets only with "source:", so ordinary remarks in parentheses stay as written
+_ROUND = re.compile(r"\((\s*source\s*:[^()\[\]【】]*)\)", re.IGNORECASE)
 _LABEL = re.compile(r"\s*(?:source\s*:)?\s*([^;,]+?\.pdf\s*,\s*p\.\s*\d+)\s*", re.IGNORECASE)
 
 
@@ -48,7 +50,8 @@ def normalize_citations(text: str) -> str:
     test and the benchmark all look for that form. Models drift from it, for
     example "[ source: corpus.pdf, p.42 ]", so one function restores it.
     """
-    return _CITATION.sub(r"[source: \1]", _BRACKET.sub(_split_bracket, text))
+    text = _ROUND.sub(_split_bracket, _BRACKET.sub(_split_bracket, text))
+    return _CITATION.sub(r"[source: \1]", text)
 
 
 def format_context(docs: list[Document]) -> str:

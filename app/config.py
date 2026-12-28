@@ -122,6 +122,13 @@ class Settings(BaseSettings):
     # minute and every agent call re-sends the conversation, so results are kept small:
     # on 20 Dec 2026 a 5-call question with 4 x 300-character excerpts used 8,403 tokens.
     agent_search_top_k: int = Field(default=3, ge=1, le=10)  # passages per search call
+    # Passages each agent search scores with the cross-encoder; 0 skips it and keeps the
+    # fused BM25 + vector order. On the server (28 Dec 2026) scoring took about 0.08 s per
+    # passage: 3.5 searches of 10 are 2.8 s of a 6.8 s answer. It only orders what the
+    # agent sees: the gate scores everything again, against the original question.
+    # Robustness set, 28 Dec 2026: 5 matches 10 (25 of 39 answered, the expected page
+    # found for 27); 0 is worse (22 answered, found for 24). All declined 8 of 8.
+    agent_rerank_candidates: int = Field(default=5, ge=0, le=10)
     agent_snippet_chars: int = Field(default=200, ge=100, le=2000)
     agent_page_max_chars: int = Field(default=2500, ge=500, le=8000)  # read_page cap
     # Older tool results are re-sent shortened to ids, pages and this many characters:

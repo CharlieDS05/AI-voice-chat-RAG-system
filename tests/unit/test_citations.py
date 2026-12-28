@@ -48,6 +48,36 @@ def test_a_loosely_written_citation_no_longer_escapes_the_citation_check(raw):
     assert citations_outside(normalize_citations(raw), shown) == {("corpus.pdf", 99)}
 
 
+def test_a_citation_in_round_brackets_is_fixed():
+    raw = "It is a composite measure (source: corpus.pdf, p.9)."  # seen 28 Dec 2026
+    assert normalize_citations(raw) == "It is a composite measure [source: corpus.pdf, p.9]."
+
+
+SHOWN = [Document(page_content="x", metadata={"source": "corpus.pdf", "page": 9})]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "[source: corpus.pdf, p.{}]",
+        "(source: corpus.pdf, p.{})",
+        "(see corpus.pdf, p. {})",
+        "as corpus.pdf, page {} explains",
+        "[see corpus.pdf, p.{}, for more]",
+    ],
+)
+def test_the_citation_check_reads_a_page_however_it_is_written(form):
+    assert citations_outside(normalize_citations(f"A {form.format(9)}."), SHOWN) == set()
+    outside = citations_outside(normalize_citations(f"A {form.format(28)}."), SHOWN)
+    assert {page for _, page in outside} == {28}
+
+
+def test_a_file_name_with_brackets_or_spaces_is_not_a_false_alarm():
+    name = "Annual report (final) v2.pdf"
+    shown = [Document(page_content="x", metadata={"source": name, "page": 3})]
+    assert citations_outside(f"Up 4% [source: {name}, p.3].", shown) == set()
+
+
 def test_other_brackets_are_left_alone():
     text = "See [1] and [Table 2]; GOVERN [is cross-cutting]; [see corpus.pdf for more]."
     assert normalize_citations(text) == text

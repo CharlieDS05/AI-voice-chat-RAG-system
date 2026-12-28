@@ -51,7 +51,7 @@ from openai import APIStatusError, BadRequestError
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agent.answer import choose_context, citations_outside
-from app.agent.tools import Corpus, RetrieveFn, Toolbox, tool_specs
+from app.agent.tools import Corpus, RetrieveFn, Toolbox, agent_retrieve, tool_specs
 from app.config import settings
 from app.generation.answer import generate_answer
 from app.generation.llm import (
@@ -63,7 +63,6 @@ from app.generation.llm import (
 )
 from app.generation.prompts import load_prompt
 from app.retrieval.bm25 import BM25Index
-from app.retrieval.pipeline import retrieve
 from app.retrieval.reranker import rerank
 
 log = logging.getLogger(__name__)
@@ -230,7 +229,7 @@ def make_agent_graph(
     bm25_index: BM25Index,
     client=None,
     clock: Callable[[], float] = time.monotonic,
-    retrieve_fn: RetrieveFn = retrieve,
+    retrieve_fn: RetrieveFn = agent_retrieve,
     rerank_fn=rerank,
     answer_fn=generate_answer,
 ):
