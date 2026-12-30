@@ -178,6 +178,18 @@ class Settings(BaseSettings):
         "Please try a narrower question."
     )
 
+    # Self-check (feature 3): is every claim supported by the passages, and does the
+    # answer address the question? One call per answer. Not part of any graph yet:
+    # evaluation/self_check_eval.py measures it on saved answers first. On 182 of them
+    # (30 Dec 2026), 120b at low effort failed 6 of 120 good answers and 33 of 40 bad
+    # ones. 20b missed more; more effort left 1 check in 10 without a usable reply.
+    self_check_model: str = "openai/gpt-oss-120b"
+    self_check_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    # Hidden reasoning, plus up to 12 claims with a quote each
+    self_check_max_tokens: int = Field(default=3000, ge=256, le=8192)
+    self_check_timeout_s: float = Field(default=15.0, gt=0, le=60)
+    self_check_prompt_file: str = "prompts/self_check.yaml"
+
     # Voice
     whisper_model: str = "mlx-community/whisper-base-mlx"
     piper_voice: str = "models/voices/en_US-lessac-medium.onnx"
