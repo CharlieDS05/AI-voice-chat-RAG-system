@@ -23,7 +23,7 @@ about training a transformer model?"* to watch it refuse.
 | Faithfulness (Ragas, 12-case real-document set) | 0.92 at full judge coverage |
 | Search agent, 47-question robustness set (23 Dec 2026) | answered 25–27/39 (two runs) vs 22/39 for the pipeline · both declined 8/8 unanswerable · 4.6 s vs 2.6 s per question |
 | Search agent, demo golden set (7 cases) | 7/7 |
-| Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25, threshold −5.0 |
+| Refusal margin on the demo corpus | hardest answerable question scores −1.20, closest unanswerable −10.25 for the pipeline and −5.34 for the agent (30 Dec 2026), threshold −5.0 |
 | Container | ≈500 MB compressed (arm64) · 525 MiB peak memory under a 1 GB limit · ~5 s to healthy |
 | Hosting | AWS EC2 `t4g.small` (Graviton) · about $17/month |
 
